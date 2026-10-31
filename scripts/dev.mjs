@@ -77,18 +77,27 @@ async function listeningPids() {
   return out.split(/\s+/).filter((s) => /^\d+$/.test(s));
 }
 
-/** Is the server on PORT the Vite instance of THIS project? */
+/**
+ * Is the server on PORT the Vite instance of THIS project?
+ * `localhost` resolves to ::1 or 127.0.0.1 first depending on the machine, and Vite
+ * binds only one of them. Checking a single host made this return false while the
+ * server was in fact running, and `npm run dev` then died with
+ * "Port 5174 is already in use" instead of reusing the live server.
+ */
 async function isOurDevServer() {
-  try {
-    const res = await fetch(URL_STRING, {
-      headers: { Accept: 'text/html' },
-      signal: AbortSignal.timeout(3000),
-    });
-    const html = await res.text();
-    return res.ok && html.includes('/src/main.jsx');
-  } catch {
-    return false;
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+    try {
+      const res = await fetch(`http://${host}:${PORT}/`, {
+        headers: { Accept: 'text/html' },
+        signal: AbortSignal.timeout(3000),
+      });
+      const html = await res.text();
+      if (res.ok && html.includes('/src/main.jsx')) return true;
+    } catch {
+      /* try the next loopback address */
+    }
   }
+  return false;
 }
 
 async function killPid(pid) {
