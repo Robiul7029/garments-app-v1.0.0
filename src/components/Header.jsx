@@ -60,6 +60,35 @@ function toArray(value) {
   return Array.isArray(value) ? value : EMPTY;
 }
 
+// ---- Cloud status banner -----------------------------------------------------
+//
+// The banner is chosen from phrases the data layer OWNS (see DataContext's
+// `syncErrorFor`), never from a loose word match: "connection|network" matched "this
+// operation needs an index…the server answered" and mislabelled a deployed-index problem
+// as "Offline". Each family of message therefore has its own wording below, and only the
+// first can ever say "Offline".
+const OFFLINE_MARK = 'unreachable right now';
+
+/** True only for a genuine transport failure. */
+function isOffline(message) {
+  const text = String(message || '');
+  return text.includes(OFFLINE_MARK);
+}
+
+function bannerTextFor(message) {
+  const text = String(message || '');
+  // A READ failure says so. The old fallback printed "Could not save" for every unlisted
+  // message, including a listen that failed while the user was not saving anything — which
+  // is exactly what made a broken read look like a rejected edit.
+  const reading = /\bread\b/i.test(text) && !/save/i.test(text);
+  if (isOffline(text)) return '⚠ Offline — showing cached data; changes will sync when the connection returns';
+  if (/index/i.test(text)) return '⚠ Database index missing — some lists cannot load. Ask an administrator.';
+  if (reading && /not allowed/i.test(text)) return '⚠ Not allowed to read some data — ask an administrator for access';
+  if (reading) return '⚠ Some live data could not be loaded — showing what is available. Nothing was changed.';
+  if (/not allowed|administrator for access/i.test(text)) return '⚠ Not allowed to save — ask an administrator for access';
+  return '⚠ Could not save — the server rejected the change';
+}
+
 export default function Header() {
   const auth = useAuth() || {};
   const { user, logout, pendingManagers, approveManager } = auth;
@@ -73,6 +102,10 @@ export default function Header() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  // Confirmation shown before "Add / Switch Another Account" signs the user out, so the
+  // destructive action is never taken on a single stray click.
+  const [switchAccountOpen, setSwitchAccountOpen] = useState(false);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
   const [pendingMgrs, setPendingMgrs] = useState(EMPTY);
   // Delete + undo. A deleted row is only HIDDEN for 5 s, never spliced out, so UNDO puts it
   // back in exactly the same position.
@@ -300,6 +333,32 @@ export default function Header() {
     navigate(path);
   }
 
+  // "Add / Switch Another Account" opens a confirmation instead of signing out straight away.
+  function requestSwitchAccount() {
+    setAccountOpen(false);
+    setSwitchAccountOpen(true);
+  }
+
+  // "No" and the backdrop both just dismiss the modal; the current page is untouched.
+  function cancelSwitchAccount() {
+    setSwitchAccountOpen(false);
+  }
+
+  // "Yes" signs out (guarded: a missing logout must not crash the header) and lands on the
+  // login / registration screen where another account can be created or signed in to.
+  async function confirmSwitchAccount() {
+    setSwitchAccountOpen(false);
+    setSwitchingAccount(true);
+    try {
+      if (typeof logout === 'function') await logout('signin');
+    } catch (error) {
+      console.error('[Header] switch account sign-out failed', error?.message || error);
+    } finally {
+      setSwitchingAccount(false);
+      navigate('/login');
+    }
+  }
+
   return (
     <>
       <header className="app-header">
@@ -309,14 +368,20 @@ export default function Header() {
           <div className="brand-name">{COMPANY_NAME}</div>
         </Link>
 
-        {/* An entry saved only to this device must never look like a cloud save. The
-            message is only shown when the Firebase connection has actually failed — an
-            access refusal gets its own wording, so the app is never mislabelled "Offline". */}
+        {/* There is no per-device store any more — Firestore is the only one — so the banner
+            must not claim an entry is "saved on this device only". It says what is actually
+            true, and it is chosen from the KIND of failure, not from words in the message: a
+            missing index or a rejected write must never be labelled "Offline", because that
+            sends the reader to check their Wi-Fi instead of the real cause. The full message
+            is always in the tooltip. */}
         {cloudError && (
-          <div className="cloud-sync-warning" role="status" aria-live="polite" title={cloudError}>
-            {/offline|unavailable|connection|network/i.test(cloudError)
-              ? '⚠ Offline — entries are saved on this device only'
-              : '⚠ Cloud save failed — the entry is saved on this device only'}
+          <div
+            className={`cloud-sync-warning${isOffline(cloudError) ? '' : ' cloud-sync-warning-server'}`}
+            role="status"
+            aria-live="polite"
+            title={cloudError}
+          >
+            {bannerTextFor(cloudError)}
           </div>
         )}
 
@@ -458,7 +523,7 @@ export default function Header() {
                 <button className="account-dropdown-item" onClick={() => { setAccountOpen(false); setProfileOpen(true); }}>👤 <span>Profile / Account</span></button>
                 <button className="account-dropdown-item" onClick={() => go('/history')}>📜 <span>History</span></button>
                 <button className="account-dropdown-item" onClick={() => go('/settings')}>⚙️ <span>Settings</span></button>
-                <button className="account-dropdown-item" onClick={() => { setAccountOpen(false); if (typeof logout === 'function') logout('signin'); }}>🔄 <span>Add / Switch Another Account</span></button>
+                <button className="account-dropdown-item" onClick={requestSwitchAccount}>🔄 <span>Add / Switch Another Account</span></button>
                 <button className="account-dropdown-item account-dropdown-logout" onClick={() => { setAccountOpen(false); if (typeof logout === 'function') logout('signin'); }}>🚪 <span>Log Out</span></button>
               </div>
             )}
@@ -477,6 +542,30 @@ export default function Header() {
       {!pendingDelete && actionError && (
         <div className="notif-toast notif-toast-error" role="alert">
           <span className="notif-toast-text">{actionError}</span>
+        </div>
+      )}
+
+      {switchAccountOpen && (
+        <div className="modal-backdrop" onClick={cancelSwitchAccount} role="presentation">
+          <div
+            className="profile-modal confirm-modal"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Switch account confirmation"
+          >
+            <div className="profile-modal-head">
+              <h2>Switch account</h2>
+              <button type="button" className="modal-close" onClick={cancelSwitchAccount} aria-label="Close">✕</button>
+            </div>
+            <p className="confirm-modal-text">Are you sure you want to log out to create or switch account?</p>
+            <div className="settings-actions confirm-modal-actions">
+              <button type="button" className="btn btn-outline" disabled={switchingAccount} onClick={cancelSwitchAccount}>No</button>
+              <button type="button" className="btn btn-primary" disabled={switchingAccount} onClick={confirmSwitchAccount}>
+                {switchingAccount ? 'Signing out…' : 'Yes'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

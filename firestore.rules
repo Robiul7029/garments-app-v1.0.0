@@ -129,6 +129,208 @@ service cloud.firestore {
                     || (request.auth != null && resource.data.recipientUid == request.auth.uid);
     }
 
+    /* ------------------------------------------------------------------ *
+     * App records — the app's own collections
+     * ------------------------------------------------------------------ */
+
+    // Everything the screens save lives under `appData`, filed by module:
+    //
+    //   appData/{category}/{collectionId}/{rowId}   e.g. appData/orders/order-model/…
+    //
+    // These are floor-entry screens: a supervisor must be able to record a figure, so the
+    // baseline is any signed-in user for read AND write — the same contract `workers` and
+    // `attendance` already use above.
+    //
+    // The folder document itself (`appData/orders`, `appData/production`) is created by
+    // `ensureCategories`, and holds no data beyond its timestamps.
+    match /appData/{categoryId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null;
+      allow delete: if isApprover();
+    }
+
+    // One collection inside a category (appData/production/daily-production).
+    match /appData/{categoryId}/{collectionId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null;
+      allow delete: if isApprover();
+    }
+
+    // The rows themselves (appData/production/daily-production/{rowId}).
+    match /appData/{categoryId}/{collectionId}/{rowId} {
+      allow get, list: if request.auth != null;
+      allow create, update, delete: if request.auth != null;
+    }
+
+    // Anything nested under a categorised row.
+    match /appData/{categoryId}/{collectionId}/{rowId}/{document=**} {
+      allow get, list: if request.auth != null;
+      allow create, update, delete: if request.auth != null;
+    }
+
+    /* ---- App records, SHARED VALUES ------------------------------------------
+     * The two keys that are not rows live here, one document each:
+     *
+     *   appData/system/config/employees           { value: ['Antor', 'Rana', …] }
+     *   appData/system/config/employee-sequence   { value: [9] }
+     *
+     * The additional `config` collection level keeps these valid four-segment document
+     * paths. The index documents are also four-segment paths under
+     * `appData/_collectionIndex/collections/{collectionId}` and match the general app-row
+     * rule above.
+     *
+     * These are what keep the employee dropdowns, and the next Employee ID, identical on
+     * every device. They used to live only in the browser that created them, so one phone
+     * showed a new hire another had never heard of — and two phones could issue the same
+     * Employee ID to two different people.
+     *
+     * Declared BEFORE the catch-all deny below; otherwise every read and write falls
+     * through to it and fails.
+     */
+    match /appData/system/config/{keyId} {
+      allow get, list: if request.auth != null;
+      allow create, update: if request.auth != null;
+      allow delete: if isApprover();
+    }
+
+    /* ------------------------------------------------------------------ *
+     * Employee master records
+     * ------------------------------------------------------------------ */
+
+    // `workers` is declared above (any signed-in user). `employees` is the same master
+    // list under its modern name — the admin Employee Management screen and the employee
+    // directory's Smart Attendance mirror both write it, and without this block every one
+    // of those writes fell through to the catch-all deny and came back as
+    // "Missing or insufficient permissions".
+    match /employees/{employeeId} {
+      allow read, create, update: if request.auth != null;
+      allow delete: if isApprover();
+    }
+
+    // Employee registration requests: a user files their own; the approver decides.
+    match /employeeRequests/{requestId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+                    && request.resource.data.requestedBy == request.auth.uid;
+      allow update, delete: if isApprover()
+                            || (request.auth != null
+                                && resource.data.requestedBy == request.auth.uid
+                                && request.resource.data.status == 'rejected');
+    }
+
+    /* ------------------------------------------------------------------ *
+     * ERP collections used by the module screens
+     * ------------------------------------------------------------------ */
+
+    // App collections read at the ROOT by the ERP screens.
+    //
+    // These are the SAME collections the `appData` blocks above cover, but several ERP
+    // screens subscribe to them at the root instead of under their category — the Quality
+    // Control analytics and the Daily Production summary both read `quality-control` that
+    // way. Without the blocks below those reads fell through to the catch-all deny, and the
+    // console showed:
+    //
+    //   [ERP] live read failed for "quality-control": permission-denied
+    //
+    // Kebab-case ids, listed verbatim, so the grant is exact and auditable.
+    match /quality-control/{document=**}   { allow read, write: if request.auth != null; }
+    match /quality-check/{document=**}     { allow read, write: if request.auth != null; }
+    match /quality-check-items/{document=**} { allow read, write: if request.auth != null; }
+    match /line-inputs/{document=**}       { allow read, write: if request.auth != null; }
+    match /line-deployment/{document=**}   { allow read, write: if request.auth != null; }
+    match /operator-performance/{document=**} { allow read, write: if request.auth != null; }
+    match /process-breakdown/{document=**} { allow read, write: if request.auth != null; }
+    match /process-sheets/{document=**}    { allow read, write: if request.auth != null; }
+    match /line-roster/{document=**}       { allow read, write: if request.auth != null; }
+    match /manpower-plan/{document=**}     { allow read, write: if request.auth != null; }
+    match /packing-plan/{document=**}      { allow read, write: if request.auth != null; }
+    match /hourly-timesheet-rows/{document=**} { allow read, write: if request.auth != null; }
+    match /employee-directory/{document=**} { allow read, write: if request.auth != null; }
+    match /designation-options/{document=**} { allow read, write: if request.auth != null; }
+
+    // The ERP screens save through services/erpRepository.js, which writes BOTH layouts:
+    //   appData/{category}/{collection}/{id}   (categorize: true — covered above)
+    //   {collection}/{id}                      (the root path, used by every screen that
+    //                                           has not opted into a category)
+    //
+    // The root writes used to fall through to the catch-all deny, which is what answered
+    // "Missing or insufficient permissions" when a record was edited on one of those
+    // screens. The collections are listed explicitly rather than opened with one wildcard,
+    // so the rest of the database stays closed and the grant is auditable.
+    match /buyers/{document=**}              { allow read, write: if request.auth != null; }
+    match /buyerContacts/{document=**}       { allow read, write: if request.auth != null; }
+    match /orders/{document=**}              { allow read, write: if request.auth != null; }
+    match /purchaseOrders/{document=**}      { allow read, write: if request.auth != null; }
+    match /poLines/{document=**}             { allow read, write: if request.auth != null; }
+    match /styles/{document=**}              { allow read, write: if request.auth != null; }
+    match /colors/{document=**}              { allow read, write: if request.auth != null; }
+    match /sizes/{document=**}               { allow read, write: if request.auth != null; }
+    match /tnaTasks/{document=**}            { allow read, write: if request.auth != null; }
+    match /shipmentPlans/{document=**}       { allow read, write: if request.auth != null; }
+    match /productionLines/{document=**}     { allow read, write: if request.auth != null; }
+    match /lineShifts/{document=**}          { allow read, write: if request.auth != null; }
+    match /hourlyProduction/{document=**}    { allow read, write: if request.auth != null; }
+    match /dailyProduction/{document=**}     { allow read, write: if request.auth != null; }
+    match /cuttingPlans/{document=**}        { allow read, write: if request.auth != null; }
+    match /cuttingBatches/{document=**}      { allow read, write: if request.auth != null; }
+    match /cuttingEntries/{document=**}      { allow read, write: if request.auth != null; }
+    match /lineInputs/{document=**}          { allow read, write: if request.auth != null; }
+    match /defectCategories/{document=**}    { allow read, write: if request.auth != null; }
+    match /inlineQc/{document=**}            { allow read, write: if request.auth != null; }
+    match /endLineQc/{document=**}           { allow read, write: if request.auth != null; }
+    match /finalInspections/{document=**}    { allow read, write: if request.auth != null; }
+    match /stores/{document=**}              { allow read, write: if request.auth != null; }
+    match /items/{document=**}               { allow read, write: if request.auth != null; }
+    match /stockLedger/{document=**}         { allow read, write: if request.auth != null; }
+    match /suppliers/{document=**}           { allow read, write: if request.auth != null; }
+    match /purchaseRequests/{document=**}    { allow read, write: if request.auth != null; }
+    match /grns/{document=**}                { allow read, write: if request.auth != null; }
+    match /employeesErp/{document=**}        { allow read, write: if request.auth != null; }
+    match /leaveRequests/{document=**}       { allow read, write: if request.auth != null; }
+    match /overtimeRequests/{document=**}    { allow read, write: if request.auth != null; }
+    match /machines/{document=**}            { allow read, write: if request.auth != null; }
+    match /maintenanceRequests/{document=**} { allow read, write: if request.auth != null; }
+    match /packingPlans/{document=**}        { allow read, write: if request.auth != null; }
+    match /cartons/{document=**}             { allow read, write: if request.auth != null; }
+    match /costHeads/{document=**}           { allow read, write: if request.auth != null; }
+    match /expenses/{document=**}            { allow read, write: if request.auth != null; }
+    match /erpAlerts/{document=**}           { allow read, write: if request.auth != null; }
+    match /erpApprovals/{document=**}        { allow read, write: if request.auth != null; }
+    match /erpSettings/{document=**}         { allow read, write: if request.auth != null; }
+
+    // Audit trail: a signed-in user may append an entry; history is never rewritten by
+    // an ordinary account, so the log stays trustworthy.
+    match /auditLogs/{logId} {
+      allow read: if isAuditor();
+      allow create: if request.auth != null && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if isApprover();
+    }
+
+    // The duplicate-prevention index. Claimed and released inside a write transaction, so
+    // any signed-in user performing a save must be able to read and write it.
+    match /uniqueKeys/{keyId} {
+      allow read, create, update, delete: if request.auth != null;
+    }
+
+    /* ------------------------------------------------------------------ *
+     * appData — merged in from the former nested copy (garments-full-app/).
+     * The collections below were granted there but not here, so writes to them
+     * failed after the flatten. Additive only: nothing above was changed.
+     * ------------------------------------------------------------------ */
+
+    match /appData/{collectionId}/{rowId} {
+      allow get, list: if request.auth != null;
+      allow create, update, delete: if request.auth != null;
+    }
+    // Sub-collections under a row (for example `appData/orders/{rowId}/lines`). Saving
+    // an order or a process sheet writes its nested records in the same batch, and a
+    // single denied document fails the WHOLE batch. The rule for the row above does not
+    // cover a deeper path, so it is granted explicitly here.
+    match /appData/{collectionId}/{rowId}/{document=**} {
+      allow get, list: if request.auth != null;
+      allow create, update, delete: if request.auth != null;
+    }
+
     // Everything else stays closed by default.
     match /{document=**} {
       allow read, write: if false;
@@ -148,6 +350,11 @@ service cloud.firestore {
     function selfStatusAllowed(data) {
       return (data.get('role', '') == 'manager' && data.get('status', '') == 'pending')
         || (data.get('role', '') != 'manager' && data.get('status', 'active') == 'active');
+    }
+
+    // The approver, or a top-level manager, may read the audit trail.
+    function isAuditor() {
+      return isApprover() || isManager();
     }
 
     // A manager is an account the approver has marked approved in the directory.

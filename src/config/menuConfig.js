@@ -66,8 +66,6 @@ export const menu = [
         userCanAdd: false,
         downloadable: true,
         autoTarget: true,
-<<<<<<< Updated upstream:src/config/menuConfig.js
-=======
         // The screen itself is the dedicated DailyProductionModule (a three-section
         // Excel-template form + summary table). This field list survives as the
         // recorded row shape: the first five keys are what every existing screen
@@ -75,14 +73,26 @@ export const menu = [
         // reads, and the rest are additive. `quantity` is kept, and is mirrored
         // from the day's good output
         // on save, so nothing that already reads a daily-production row breaks.
->>>>>>> Stashed changes:garments-full-app/src/config/menuConfig.js
         fields: [
-          { name: 'date', label: 'Date', type: 'date' },
-          { name: 'employee', label: 'Employee Name', type: 'employee-select' },
+          { name: 'date', label: 'Production Date', type: 'date' },
+          { name: 'employee', label: 'Line / Employee', type: 'employee-select' },
           { name: 'style', label: 'Style', type: 'style-select' },
           { name: 'department', label: 'Department', type: 'department-select' },
-          { name: 'process', label: 'Process', type: 'process-select', dependsOn: 'department' },
+          { name: 'process', label: 'Operation / Process', type: 'process-select', dependsOn: 'department' },
           { name: 'quantity', label: 'Quantity', type: 'number' },
+          { name: 'buyer', label: 'Buyer', type: 'buyer-select' },
+          { name: 'order_no', label: 'Order No', type: 'order-select' },
+          { name: 'item', label: 'Product / Item', type: 'text' },
+          { name: 'color', label: 'Color', type: 'color-select' },
+          { name: 'size_range', label: 'Size Range', type: 'text' },
+          { name: 'po_qty', label: 'PO Qty', type: 'number' },
+          { name: 'floor', label: 'Floor', type: 'floor-select' },
+          { name: 'line_no', label: 'Line No', type: 'text' },
+          { name: 'shift', label: 'Shift', type: 'shift-select' },
+          { name: 'supervisor', label: 'Supervisor', type: 'employee-select' },
+          { name: 'working_hours', label: 'Working Hours', type: 'number' },
+          { name: 'manpower', label: 'Manpower', type: 'number' },
+          { name: 'daily_target', label: 'Daily Target', type: 'number' },
         ],
       },
       {
@@ -100,23 +110,6 @@ export const menu = [
         ],
       },
       {
-<<<<<<< Updated upstream:src/config/menuConfig.js
-        key: 'hourly-production',
-        label: 'Hourly Production',
-        icon: '⏱️',
-        variant: 'hourly-timesheet',
-        downloadable: true,
-      },
-      {
-        key: 'target-vs-actual',
-        label: 'Target vs Actual',
-        icon: '🎯',
-        variant: 'employee-chart',
-        downloadable: false,
-      },
-      {
-=======
->>>>>>> Stashed changes:garments-full-app/src/config/menuConfig.js
         key: 'quality-control',
         label: 'Quality Control',
         icon: '🔍',
@@ -245,14 +238,9 @@ export const menu = [
         source: 'daily-attendance',
         downloadable: false,
       },
-      {
-        key: 'monthly-matrix',
-        label: 'Monthly Matrix',
-        icon: '📊',
-        variant: 'monthly-matrix',
-        source: 'daily-attendance',
-        downloadable: false,
-      },
+      // The "Monthly Metrics" entry that used to sit here has been removed: the monthly
+      // metrics are already rendered inside the Present / Absent view above, so a second
+      // sidebar link only duplicated the same screen.
       {
         key: 'late',
         label: 'Late',
@@ -291,6 +279,16 @@ export const menu = [
         variant: 'report',
         source: 'daily-attendance',
         downloadable: true,
+      },
+      {
+        // The Excel register lives in its own page (pages/AttendanceExport.jsx), so it
+        // carries a dedicated variant instead of the generic table renderer. Its key must
+        // stay in step with the `/attendance/${key}` route that App.jsx generates.
+        key: 'monthly-export',
+        label: 'Monthly Attendance Export',
+        icon: '📈',
+        variant: 'attendance-export',
+        downloadable: false,
       },
     ],
   },
@@ -498,8 +496,6 @@ export const menu = [
     ],
   },
 
-<<<<<<< Updated upstream:src/config/menuConfig.js
-=======
   // ============================================================
   // PRODUCTION PLANNING & CONTROL — five sections that appear directly
   // in the main sidebar, alongside Sewing, Cutting, Attendance and the
@@ -676,7 +672,6 @@ export const menu = [
     ],
   },
 
->>>>>>> Stashed changes:garments-full-app/src/config/menuConfig.js
   {
     key: 'leave',
     label: 'Leave',
@@ -742,8 +737,6 @@ export function findModuleItem(catKey, itemKey) {
   if (!item) return null;
   return { category: cat, item };
 }
-<<<<<<< Updated upstream:src/config/menuConfig.js
-=======
 
 // The single place a module URL is spelled out. The sidebar builds its click targets with
 // it and App.jsx builds its routes with it, so the two can never drift apart — a mismatch
@@ -831,4 +824,3 @@ export function childTargetsOf(catKey, itemKey) {
     (t) => t.depth === 1 && t.category?.key === catKey && t.parentItem?.key === itemKey,
   );
 }
->>>>>>> Stashed changes:garments-full-app/src/config/menuConfig.js

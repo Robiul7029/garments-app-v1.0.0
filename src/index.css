@@ -204,6 +204,16 @@ body {
 .notif-toast-error { border-color: #f87171; }
 @keyframes notifToastIn { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @keyframes notifToastTimer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* Inline validation message on the auth screens. Used instead of the browser's native
+   "Please include an '@'" tooltip (which is suppressed with `noValidate`), so the wording
+   matches the app and the failure is styled like the rest of the form. */
+.auth-field-error {
+  color: #f87171; font-size: 12px; margin: 0;
+  display: flex; align-items: center; gap: 6px;
+}
+.auth-field-error::before { content: '⚠'; font-size: 13px; }
+.auth-input-invalid { border-color: #f87171 !important; }
 .notif-item { padding: 8px 10px; font-size: 12px; color: #c7ceD6; border-radius: 6px; }
 .notif-item:hover { background: #171f29; }
 .notif-approve { display: flex; flex-direction: column; gap: 6px; }
@@ -218,9 +228,12 @@ body {
 .notif-page-item { background: #11161d; border: 1px solid #1c2530; border-radius: 10px; padding: 12px 14px; font-size: 13px; color: #c7ceD6; }
 .notif-page-item.notif-approve { display: flex; flex-direction: column; gap: 10px; }
 
-/* Welcome splash */
+/* Welcome splash — purely decorative, so it must never swallow a click meant for the
+   app underneath it. Without `pointer-events: none` the overlay eats every tap during
+   the 900ms it is on screen, which is exactly why buttons looked dead on first load. */
 .welcome-splash {
   position: fixed; inset: 0; background: rgba(11,15,20,0.92); z-index: 100;
+  pointer-events: none;
   display: flex; align-items: center; justify-content: center;
   animation: fadeOut 0.9s ease forwards;
 }
@@ -229,6 +242,25 @@ body {
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 @keyframes fadeOut { 0% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Auth loading spinner — shown by ProtectedRoute while Firebase Auth resolves, so the
+   dashboard chrome is never painted before the session is known. */
+.auth-loading-card { text-align: center; }
+
+/* While the auth role is still resolving the ☰ button is disabled, not hidden: it stays
+   in place for the layout but does not accept a click that would open a drawer built
+   from a menu the user may not have. */
+.dots-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.auth-loading { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 18px 0 6px; }
+.auth-spinner {
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 3px solid #1c2530; border-top-color: #f59e0b;
+  animation: authSpin 0.8s linear infinite;
+}
+@keyframes authSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .auth-spinner { animation-duration: 2.4s; }
+}
 
 /* Pending approval banner */
 .pending-banner {
@@ -539,6 +571,47 @@ body {
 
 /* ---------- Attendance report: KPIs, filters, printable register ---------- */
 .report-kpi-cards { margin-bottom: 16px; }
+/* 2x2 metric grid: exactly two cards per row, on mobile and desktop alike. */
+/* Two classes so this wins over the later `.att-dash-cards { display: flex }` rule. */
+.att-dash-cards.report-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.report-kpi-grid .att-card { width: 100%; }
+@media (max-width: 640px) {
+  .att-dash-cards.report-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+}
+
+/* Floating month / date / search box for the attendance views. It is a plain block inside
+   each view's own toolbar, so it is mounted and unmounted with that view automatically. */
+.att-period-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 12px 0;
+  background: #11161d;
+  border: 1px solid #1c2530;
+  border-radius: 12px;
+}
+.att-period-filter-right { justify-content: flex-end; }
+.att-period-filter-left { justify-content: flex-start; }
+@media (max-width: 640px) {
+  .att-period-filter { justify-content: stretch; }
+  .att-period-filter .form-field { flex: 1 1 100%; }
+}
+
+/* Required-field highlighting for the Leave entry form. */
+.form-field.is-invalid input,
+.form-field.is-invalid select,
+.form-field.is-invalid textarea {
+  border-color: #f87171;
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.15);
+}
+.required-mark { color: #f87171; font-style: normal; margin-left: 2px; }
+.field-error { display: block; margin-top: 4px; color: #fca5a5; font-size: 11px; font-weight: 600; }
 .report-filters { margin-bottom: 16px; }
 .report-action-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .report-sticky-wrap { position: relative; max-height: 460px; overflow-y: auto; overflow-x: auto; }
@@ -561,7 +634,30 @@ body {
 .print-register-company { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: 0.06em; }
 .print-register-title { margin: 4px 0 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.16em; color: #93a1b1; }
 .print-register-period { margin: 6px 0 0; font-size: 13px; color: #cbd5e1; }
-.print-register-table-wrap { overflow-x: auto; }
+.print-register-table-wrap { overflow-x: auto; max-height: 70vh; }
+/* Frozen header + Worker ID / Name while the day columns are scrolled horizontally.
+   The header sits on top of the frozen body cells, so the z-index order is explicit. */
+.print-register-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #17202a;
+}
+.print-register-table thead .print-register-sticky { z-index: 5; }
+.print-register-table .print-register-sticky {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #17202a;
+  white-space: nowrap;
+}
+.print-register-table .print-register-sticky-name { left: 90px; }
+.print-register-table tfoot .print-register-sticky { z-index: 2; background: #17202a; }
+/* Never freeze anything on paper — a printed sheet has no scroll region. */
+@media print {
+  .print-register-table thead th,
+  .print-register-table .print-register-sticky { position: static; }
+}
 .print-register-table { width: 100%; font-size: 11px; }
 .print-register-table th,
 .print-register-table td {
@@ -574,6 +670,15 @@ body {
 .print-register-name { text-align: left; font-weight: 600; }
 .print-register-day { font-family: 'JetBrains Mono', monospace; font-weight: 700; }
 .print-register-table tfoot td { background: #17202a; font-weight: 800; }
+/* Sunday columns are marked as weekend across the whole column — header, body and total row
+   — with a subtle muted crimson tint. The header text and the P/A/L codes are left untouched,
+   only the background changes, so the number-only header format is preserved. An empty Sunday
+   cell stays blank via registerCell(). Declared last so it wins over the plain tfoot/thead
+   backgrounds above. */
+.print-register-table th.print-register-sunday,
+.print-register-table td.print-register-sunday { background: rgba(153, 27, 27, 0.35); }
+.print-register-table thead th.print-register-sunday { background: #7f1d1d; }
+.print-register-table tfoot td.print-register-sunday { background: #5b1414; }
 .print-register-meta {
   display: flex;
   flex-wrap: wrap;
@@ -616,6 +721,10 @@ body {
   .print-register-meta { background: #fff; border-color: #000; }
   .print-notes-rule { border-bottom-color: #000; }
   .print-register-table th, .print-register-table td { border-color: #000; background: #fff; color: #000; }
+  /* Keep the Sunday weekend marking on paper as a faint grey tint instead of a colour fill,
+     so the printed sheet stays legible in black and white. */
+  .print-register-table th.print-register-sunday,
+  .print-register-table td.print-register-sunday { background: #ededed; }
   .print-register-table thead { display: table-header-group; }
   .print-register-table tfoot { display: table-footer-group; }
   .print-register-table tr { page-break-inside: avoid; }
@@ -639,8 +748,6 @@ body {
 .form-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #9aa5b1; }
 .form-field input, .form-field select, .form-field textarea { background: #0b0f14; border: 1px solid #263140; border-radius: 6px; padding: 8px 10px; color: #e6e9ed; font-size: 13px; font-family: inherit; }
 .form-field input:disabled, .form-field select:disabled { opacity: 0.5; }
-<<<<<<< Updated upstream:src/index.css
-=======
 
 /* ---- Date / time fields on the dark theme ----
    The browser draws its calendar and clock picker indicators as a near-black
@@ -674,8 +781,20 @@ body {
 }
 /* Red asterisk marking a required field in the employee form. */
 .req-star { color: #f87171; font-weight: 700; }
->>>>>>> Stashed changes:garments-full-app/src/index.css
 .form-actions { grid-column: 1 / -1; display: flex; gap: 10px; margin-top: 4px; }
+
+/* Searchable worker picker: an input with a floating result list, styled to match the
+   plain form fields it replaced. */
+.worker-combobox { position: relative; }
+.worker-combobox input { width: 100%; }
+.worker-combobox input[aria-invalid="true"] { border-color: #f87171; }
+.worker-combobox-list { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; max-height: 240px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: #0b0f14; border: 1px solid #263140; border-radius: 8px; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45); }
+.worker-combobox-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 6px; font-size: 13px; color: #e6e9ed; cursor: pointer; }
+.worker-combobox-option.is-highlighted { background: #16202b; }
+.worker-combobox-option.is-selected { color: #7dd3fc; }
+.worker-combobox-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worker-combobox-id { flex: none; color: #5b6b7c; font-size: 11px; }
+.worker-combobox-empty { padding: 8px 10px; color: #5b6b7c; font-size: 12px; }
 .auto-note { color: #5b6b7c; font-style: normal; font-size: 10px; }
 
 /* Table */
@@ -1257,6 +1376,9 @@ td { padding: 10px 12px; border-bottom: 1px solid #161d26; color: #c7ceD6; }
 /* ---- Profile modal ---- */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(4, 7, 11, 0.72); z-index: 70; display: flex; align-items: flex-start; justify-content: center; padding: 24px 16px; overflow-y: auto; }
 .profile-modal { width: 100%; max-width: 560px; background: #11161d; border: 1px solid #1c2530; border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+/* Small centred confirm dialog (delete / mark-inactive). */
+.modal-card { width: 100%; max-width: 420px; margin-top: 10vh; background: #11161d; border: 1px solid #1c2530; border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .profile-modal-head { display: flex; align-items: center; justify-content: space-between; }
 .profile-modal-head h2 { margin: 0; font-size: 18px; }
 .modal-close { background: transparent; border: 1px solid #1c2530; color: #9aa5b1; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; }
@@ -1272,6 +1394,11 @@ td { padding: 10px 12px; border-bottom: 1px solid #161d26; color: #c7ceD6; }
 .profile-avatar-role { color: #7f8b99; font-size: 12px; }
 .hidden-file-input { display: none; }
 .profile-modal-actions { justify-content: space-between; align-items: center; }
+
+/* ---- Confirmation modal (log out / switch account) ---- */
+.confirm-modal { max-width: 420px; }
+.confirm-modal-text { margin: 0; color: #c7ced6; font-size: 14px; line-height: 1.6; }
+.confirm-modal-actions { justify-content: flex-end; gap: 10px; }
 .settings-list { margin: 0 0 12px; padding-left: 18px; color: #c7ced6; font-size: 13px; line-height: 1.7; }
 
 /* ---- Notifications ---- */
@@ -1342,6 +1469,7 @@ td { padding: 10px 12px; border-bottom: 1px solid #161d26; color: #c7ceD6; }
   font-size: 13px;
 }
 .att-id { font-family: 'JetBrains Mono', monospace; color: #7dd3fc; }
+.att-serial { color: #93a1b1; font-variant-numeric: tabular-nums; width: 48px; }
 .att-name { font-weight: 600; }
 .att-dept, .att-time { color: #93a1b1; }
 .att-reason { color: #fbbf24; text-align: right; }
@@ -1349,6 +1477,11 @@ td { padding: 10px 12px; border-bottom: 1px solid #161d26; color: #c7ceD6; }
   .att-list-row { grid-template-columns: 70px 1fr; }
   .att-reason { grid-column: 1 / -1; text-align: left; }
 }
+
+/* Shown after an automatic sign-out (e.g. the admin 3-minute inactivity rule). */
+.auth-session-notice { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 10px 12px; border: 1px solid #f59e0b; border-radius: 8px; background: rgba(245,158,11,0.12); color: #fcd34d; font-size: 12px; font-weight: 700; }
+.auth-session-notice-text { flex: 1; }
+.auth-session-notice-close { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
 
 /* ---------- Monthly Attendance Matrix Grid (Excel style) ---------- */
 /* Exact palette requested: odd rows #8cbcd0, even rows #b8d8e6, header #d5e5ed,
@@ -1390,6 +1523,19 @@ td { padding: 10px 12px; border-bottom: 1px solid #161d26; color: #c7ceD6; }
 }
 .att-matrix-day-head { min-width: 78px; }
 .att-matrix-day-head.is-future { color: #7c8fa0; }
+/* Sunday columns are flagged as weekend: a red header cell, plus a soft tint down the
+   whole column so the day stands out while scanning a row. Declared after .is-future so
+   a future Sunday still reads as a Sunday rather than fading to the grey future colour. */
+.att-matrix-day-head.is-sunday { background: #c0392b; color: #ffffff; }
+.att-matrix-table tbody td.att-matrix-sunday-cell { background: rgba(192, 57, 43, 0.16); }
+.att-row-odd .att-matrix-sunday-cell { background: rgba(192, 57, 43, 0.2); }
+.att-row-even .att-matrix-sunday-cell { background: rgba(192, 57, 43, 0.14); }
+/* A Sunday with no saved record is a holiday cell: left empty, only the weekend tint marks
+   it, so it never renders a column of "N/A" text. An explicit Sunday record keeps the
+   normal cell styling and wins over this rule. */
+.att-matrix-cell.att-cell-holiday { background: rgba(192, 57, 43, 0.18); }
+.att-row-odd .att-matrix-cell.att-cell-holiday { background: rgba(192, 57, 43, 0.22); }
+.att-row-even .att-matrix-cell.att-cell-holiday { background: rgba(192, 57, 43, 0.16); }
 /* Sticky first column — background is set per row so the zebra colour shows through
    the scroll region instead of the page behind it. */
 .att-matrix-sticky-col {
@@ -1416,14 +1562,25 @@ td { padding: 10px 12px; border-bottom: 1px solid #161d26; color: #c7ceD6; }
 .att-cell-present { color: #0b3d16; }
 .att-cell-absent { color: #7a0f0f; }
 .att-cell-late { color: #6b3c00; }
+.att-cell-leave { color: #7a4a00; }
+/* Days with no saved Smart Attendance entry. */
+.att-cell-none .att-cell-status, .att-cell-none .att-cell-time, .att-cell-none .att-cell-dept { color: #4a6a7d; font-weight: 600; }
+/* Cells filtered out by an active summary card are blanked, not removed. */
+.att-cell-muted { background: rgba(255, 255, 255, 0.28); }
+/* ---- Late Attendance matrix cells ---- */
+.att-cell-late-filled { position: relative; color: #4a1d00; text-align: left; }
+.att-cell-late-in, .att-cell-late-out, .att-cell-late-min { display: block; font-family: 'JetBrains Mono', monospace; font-size: 9.5px; line-height: 1.35; }
+.att-cell-late-min { font-family: inherit; font-weight: 800; margin-top: 1px; }
+.att-cell-late-na { display: block; color: #4a6a7d; font-weight: 600; }
+.att-cell-late-del { position: absolute; top: 1px; right: 1px; border: 0; background: transparent; color: #7a0f0f; cursor: pointer; font-size: 11px; line-height: 1; padding: 1px 2px; border-radius: 4px; }
+.att-cell-late-del:hover:not(:disabled) { background: rgba(122, 15, 15, 0.12); }
+.att-cell-late-del:disabled { opacity: 0.5; cursor: default; }
 .att-matrix-table .empty-row {
   background: #b8d8e6;
   color: #000000;
   text-align: center;
   padding: 14px;
 }
-<<<<<<< Updated upstream:src/index.css
-=======
 
 /* ============================================================
    DAILY PRODUCTION — Excel-template form, summary table & export.
@@ -4170,4 +4327,3 @@ td .field-error-tip { margin-top: 6px; font-size: 11px; }
   .lp-table thead th,
   .lp-thead-row { position: static; }
 }
->>>>>>> Stashed changes:garments-full-app/src/index.css

@@ -3,6 +3,7 @@ import { browserSessionPersistence, getAuth, setPersistence } from "firebase/aut
 import {
   doc,
   getDoc,
+  getDocFromServer,
   getFirestore,
   initializeFirestore,
   onSnapshotsInSync,
@@ -55,13 +56,21 @@ export const authPersistenceReady = setPersistence(auth, browserSessionPersisten
 /**
  * A real round-trip to the Firestore backend.
  *
- * The SDK hiding in its local cache is exactly what "Offline" looks like from the UI, so
- * this asks the SERVER for the signed-in user's own document (the one document every
- * account may read). It resolves `true` only when the server answered:
+ * WHY `getDocFromServer`, NOT `getDoc`
+ * ------------------------------------
+ * `getDoc` resolves from the SDK's local cache whenever the document is already cached —
+ * it never touches the network. So it answers "can I read this document?", while the UI
+ * needs "is the server reachable?". Those are different questions: the cache hit succeeds
+ * instantly even with the network completely down, and the app then reports "Offline"
+ * while the connection is actually fine. `getDocFromServer` is the only read that fails
+ * with `unavailable` when the server cannot be reached, so it is what the banner follows.
+ *
+ * Resolves `true` only when the server answered:
  *
  *   - success: the read came from the cloud;
  *   - `permission-denied` / `unauthenticated`: the server DID answer — the connection is
  *     fine and the problem is access, which the screens report separately;
+ *   - `not-found`: the server answered and the document is simply absent;
  *   - `unavailable` / `deadline-exceeded`: no connection to the cloud.
  *
  * `onSnapshotsInSync` is a secondary probe on the snapshot channel, so a listener that
@@ -72,12 +81,12 @@ export async function probeFirestoreConnection(timeoutMs = 10000) {
   const uid = auth.currentUser?.uid;
   if (!uid) return false;
 
-  const attempt = getDoc(doc(db, 'users', uid))
+  const attempt = getDocFromServer(doc(db, 'users', uid))
     .then(() => true)
     .catch((error) => {
       const code = String(error?.code || '');
-      // The server answered and refused: connected, just not authorised.
-      return code === 'permission-denied' || code === 'unauthenticated';
+      // The server answered and refused (or has no such document): connected.
+      return code === 'permission-denied' || code === 'unauthenticated' || code === 'not-found';
     });
 
   // A dead transport can leave the promise pending forever; the timeout is a failure, not

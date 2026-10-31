@@ -6,6 +6,7 @@ import { targetForProcess, dueLabel } from '../utils/calc';
 import FieldInput from './FieldInput';
 import AttendanceView from './AttendanceView';
 import SmartAttendance from '../pages/SmartAttendance';
+import AttendanceExport from '../pages/AttendanceExport';
 import LateAttendance from '../pages/LateAttendance';
 import LeaveAttendance from '../pages/LeaveAttendance';
 import AttendanceReport from '../pages/AttendanceReport';
@@ -14,8 +15,6 @@ import EmployeeTargetChart from './EmployeeTargetChart';
 import LineStatusView from './LineStatusView';
 import HourlyTimesheet from './HourlyTimesheet';
 import FinishingPlanView from './FinishingPlanView';
-<<<<<<< Updated upstream:src/components/DataModule.jsx
-=======
 import DailyProductionTabs from './DailyProductionTabs';
 import OperatorPerformance from '../pages/erp/production/OperatorPerformance';
 import DailyProductionEntry from '../pages/DailyProductionEntry';
@@ -27,15 +26,13 @@ import OrderManagementTabs from '../pages/OrderManagementTabs';
 import ManpowerManagementTabs from '../pages/ManpowerManagementTabs';
 import TnaCalendarPage from '../pages/TnaCalendarPage';
 import LineDeploymentPage from '../pages/LineDeploymentPage';
->>>>>>> Stashed changes:garments-full-app/src/components/DataModule.jsx
 import { ProductionReportView, CuttingReportView, FinishingReportView } from './ReportViews';
 import { SHORTFALL_REASONS } from '../config/menuConfig';
 import AttendanceSummaryDashboard from './AttendanceSummaryDashboard';
-import AttendanceMatrixGrid from './AttendanceMatrixGrid';
 
 const MONTHLY_TARGET = 10000;
 
-export default function DataModule({ category, item }) {
+export default function DataModule({ category, item, parentItem }) {
   const { getData, addEntry, updateEntry, deleteEntry } = useData();
   const { isAdmin } = useRole();
   const [showForm, setShowForm] = useState(false);
@@ -52,14 +49,6 @@ export default function DataModule({ category, item }) {
   const readOnly = openedReadOnly || !isAdmin;
 
   // ---- route to specialized views ----
-<<<<<<< Updated upstream:src/components/DataModule.jsx
-  if (item.variant === 'attendance') {
-    if (item.key === 'daily-attendance') return <SmartAttendance />;
-    if (item.key === 'late') return <LateAttendance />;
-    if (item.key === 'attendance-leave') return <LeaveAttendance />;
-    return <AttendanceView category={category} item={item} />;
-  }
-=======
 // The attendance screens are matched by their key first, not by the variant: `late` and
 // `attendance-leave` carry `variant: 'table'` in the config (they describe the shape of a
 // row, not the screen), so a variant-first check rendered the plain generic table and the
@@ -115,8 +104,9 @@ if (item.variant === 'line-deployment') return <LineDeploymentPage category={cat
 if (item.key === 'daily-attendance') return <SmartAttendance />;
   if (item.key === 'late') return <LateAttendance />;
   if (item.key === 'attendance-leave') return <LeaveAttendance />;
->>>>>>> Stashed changes:garments-full-app/src/components/DataModule.jsx
   if (item.key === 'attendance-report') return <AttendanceReport />;
+  if (item.variant === 'attendance') return <AttendanceView category={category} item={item} />;
+  if (item.variant === 'attendance-export') return <AttendanceExport />;
   if (item.variant === 'quality-control') return <QualityControlView category={category} item={item} />;
   if (item.variant === 'employee-chart') return <EmployeeTargetChart item={item} />;
   if (item.variant === 'line-status') return <LineStatusView item={item} />;
@@ -296,8 +286,6 @@ function PresentAbsentView({ item }) {
     <div className="module">
       <div className="module-header"><h2>{item.icon} {item.label}</h2></div>
       <AttendanceSummaryDashboard />
-      <h3 className="section-sub">Monthly Attendance Matrix — {item.label}</h3>
-      <AttendanceMatrixGrid />
     </div>
   );
 }
@@ -306,7 +294,7 @@ function MonthlyMatrixView({ item }) {
   return (
     <div className="module">
       <div className="module-header"><h2>{item.icon} {item.label}</h2></div>
-      <AttendanceMatrixGrid />
+      <AttendanceSummaryDashboard />
     </div>
   );
 }
