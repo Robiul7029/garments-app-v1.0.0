@@ -8,6 +8,7 @@ import {
 } from '../config/orderWorkflow';
 import ColorTagInput from '../components/ColorTagInput';
 import SizeRangeInput from '../components/SizeRangeInput';
+import { ConfirmDialog } from '../components/erp/Primitives';
 
 /** How many recent months the board shows — the running month plus the two before it. */
 const BOARD_MONTHS = 3;
@@ -128,6 +129,10 @@ export default function OrderInputPage({ category, item }) {
   const [form, setForm] = useState(blank);
   const [editingId, setEditingId] = useState(null);
   const [notice, setNotice] = useState('');
+  // The order the delete dialog is asking about (null = no dialog). The row stays in
+  // Firestore until Delete is clicked — Cancel, Escape or a backdrop click only
+  // clears this, so a mis-click can never remove an order.
+  const [pendingDelete, setPendingDelete] = useState(null);
   // Sequential validation state.
   //
   // ONE field is ever flagged at a time — `activeError` holds { name, message }
@@ -302,13 +307,34 @@ export default function OrderInputPage({ category, item }) {
     }, 0);
   }
 
-  /** Row action — delete, confirmed first because it cannot be undone. */
+  /**
+   * Row action — delete.
+   *
+   * The row is only PARKED here and the in-app dialog is shown. window.confirm()
+   * used to guard this, which froze the whole tab, could not be styled, and is
+   * suppressed entirely in some browsers — so the order could be removed without
+   * any question being asked. Nothing is written until `confirmRemoveOrder` runs.
+   */
   function removeOrder(row) {
-    const label = row.style || row.order_no || row.id;
-    if (!window.confirm(`Delete order ${label}? This cannot be undone.`)) return;
+    setPendingDelete(row);
+  }
+
+  /** The label an order is known by in the dialog and in the confirmation notice. */
+  function orderLabel(row) {
+    return row.style || row.order_no || row.id;
+  }
+
+  /** Delete — the only path that writes. Mirrors to Firestore for every other device. */
+  function confirmRemoveOrder() {
+    const row = pendingDelete;
+    setPendingDelete(null);
+    if (!row) return;
+    const label = orderLabel(row);
     // Writes straight to the shared `order-model` store, so the row disappears
     // from this board AND from the Order List tab on the same render — the two
-    // views read one source, there is no second copy to keep in step.
+    // views read one source, there is no second copy to keep in step. The store
+    // removes the Firestore document too, and every other device drops the row
+    // when its own onSnapshot delivers the server's version.
     deleteEntry(COLLECTIONS.ORDERS, row.id);
     // If the row being deleted is the one open in the form, close it so the user
     // is not left editing a record that no longer exists.
@@ -317,6 +343,11 @@ export default function OrderInputPage({ category, item }) {
       setFormOpen(false);
     }
     setNotice(`Order ${label} deleted.`);
+  }
+
+  /** Cancel — leave the order exactly as it is. */
+  function cancelRemoveOrder() {
+    setPendingDelete(null);
   }
 
   return (
@@ -565,6 +596,23 @@ export default function OrderInputPage({ category, item }) {
           </table>
         </div>
       </div>
+
+      {/* The delete confirmation. English only, and the destructive choice is the
+          only one that writes. The order is not removed until Delete is clicked. */}
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="Delete Order"
+        message={
+          pendingDelete
+            ? `Are you sure you want to delete order ${orderLabel(pendingDelete)}? This action cannot be undone.`
+            : ''
+        }
+        confirmLabel="Yes, Delete"
+        cancelLabel="Cancel"
+        danger
+        onConfirm={confirmRemoveOrder}
+        onCancel={cancelRemoveOrder}
+      />
     </div>
   );
 }
