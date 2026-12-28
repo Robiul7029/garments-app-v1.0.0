@@ -2,6 +2,12 @@ import { useMemo, useState } from 'react';
 import { useData } from '../context/DataContext';
 import { downloadCSV } from '../utils/csv';
 import { COLLECTIONS, ORDER_FIELDS, orderValue, colorsOf, sizesOf } from '../config/orderWorkflow';
+import CompactValueCell, { DEFAULT_VISIBLE } from './CompactValueCell';
+
+// How many chips the Colour and Size Range columns show before the rest are
+// folded into the "+N more" badge. Held here rather than inline so both columns
+// are capped identically and a future change is one edit.
+const VISIBLE_MULTI_VALUES = DEFAULT_VISIBLE;
 
 /**
  * The Order List tab — every saved order, READ ONLY.
@@ -30,6 +36,31 @@ import { COLLECTIONS, ORDER_FIELDS, orderValue, colorsOf, sizesOf } from '../con
 
 /** The columns to show, in order, from the order model itself. */
 const COLUMNS = ORDER_FIELDS.map((f) => ({ name: f.name, label: f.label, type: f.type }));
+
+/**
+ * The three columns that FREEZE while the book scrolls sideways, and their exact
+ * widths. The numbers are the same ones the stylesheet uses, so a cell can never be
+ * docked one pixel off its neighbour.
+ *
+ *   No.        left 0            (width 56)
+ *   Style No   left 56           (width 130)  -> docks right beside No.
+ *   Model Name left 186          (left 56 + 130) -> docks right beside Style No
+ *
+ * `left` is the SUM of every frozen width before it, which is what makes them stack
+ * side by side instead of over each other.
+ */
+export const STICKY_WIDTHS = { no: 56, style: 130, model_name: 150 };
+export const STICKY_LEFTS = {
+  style: STICKY_WIDTHS.no,
+  model_name: STICKY_WIDTHS.no + STICKY_WIDTHS.style,
+};
+
+/** The class that freezes one column, or undefined for a column that scrolls normally. */
+export function stickyClassFor(name) {
+  if (name === 'style') return 'oi-sticky-col oi-sticky-2';
+  if (name === 'model_name') return 'oi-sticky-col oi-sticky-3';
+  return undefined;
+}
 
 /** The month key ("2026-10") for a stored date, or '' when there is none. */
 function monthKeyOf(value) {
@@ -135,32 +166,50 @@ export default function OrderListTable() {
         </div>
       </div>
 
-      <div className="table-wrap">
+      {/* The scroll box is LIFTED into its own stacking layer. Without it, the
+          sticky table header and the fixed page chrome paint over a chip cell's
+          focus ring and hover tint — and, before the dialog was portalled to
+          <body>, they painted over the dialog itself. The layer sits above the
+          module's own backgrounds but below the pop-up layer (z-index 1200). */}
+      <div className="table-wrap oi-list-table">
         <table className="dp-table oi-table">
+          <colgroup>
+            {/* FIXED column widths for the frozen ones, so the cumulative `left` offsets
+                below are exact. A width here is what the sticky cell actually occupies —
+                the table is NOT reordered, this only pins the box of three columns. */}
+            <col style={{ width: `${STICKY_WIDTHS.no}px` }} />
+            {COLUMNS.map((c) => (
+              <col key={`col-${c.name}`} style={STICKY_WIDTHS[c.name] ? { width: `${STICKY_WIDTHS[c.name]}px` } : undefined} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
-              {COLUMNS.map((c) => <th key={c.name}>{c.label}</th>)}
+              <th className="oi-sticky-col oi-sticky-1">No.</th>
+              {COLUMNS.map((c) => (
+                <th key={c.name} className={stickyClassFor(c.name)}>{c.label}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={COLUMNS.length} className="empty-row">
+                <td colSpan={COLUMNS.length + 1} className="empty-row">
                   No orders yet — raise one on the Order Input tab and it appears here immediately.
                 </td>
               </tr>
             )}
             {rows.length > 0 && filtered.length === 0 && (
               <tr>
-                <td colSpan={COLUMNS.length} className="empty-row">
+                <td colSpan={COLUMNS.length + 1} className="empty-row">
                   No orders match this search or month.
                 </td>
               </tr>
             )}
-            {filtered.map((row) => (
+            {filtered.map((row, index) => (
               <tr key={row.id}>
+                <td className="oi-sticky-col oi-sticky-1">{index + 1}</td>
                 {COLUMNS.map((c) => (
-                  <td key={c.name} className={c.type === 'number' ? 'mono-cell' : undefined}>
+                  <td key={c.name} className={[c.type === 'number' ? 'mono-cell' : '', stickyClassFor(c.name)].filter(Boolean).join(' ') || undefined}>
                     <CellValue field={c} row={row} />
                   </td>
                 ))}
@@ -194,21 +243,30 @@ export default function OrderListTable() {
 }
 
 /**
- * One cell. The two multi-value fields render as chips — the raw stored string
- * is a CSV, and printing "Navy, Black, Red" in a cell reads as one long word
- * rather than as three colours.
+ * One cell. The two multi-value fields render as COMPACT chips — the first few values,
+ * then a "+N more" badge that opens the full list in a dialog.
+ *
+ * A finished order can carry a dozen colours and a dozen sizes; rendering every one made
+ * the row several lines tall, so two orders could not be compared by eye. Nothing is lost:
+ * the badge states exactly how many are hidden, and one click shows the complete list. An
+ * order that fits in the visible count is unchanged — plain chips, no badge, no dialog.
  */
 function CellValue({ field, row }) {
   const value = orderValue(row, field.name);
 
   if (field.type === 'color-tags' || field.type === 'size-multi') {
-    const parts = field.type === 'color-tags' ? colorsOf(row) : sizesOf(row);
+    const isSize = field.type === 'size-multi';
+    const parts = isSize ? sizesOf(row) : colorsOf(row);
     if (parts.length === 0) return '—';
-    const tone = field.type === 'size-multi' ? ' mv-chip-size' : '';
+    // Which order this list belongs to, so the dialog identifies itself when it opens.
+    const context = [row.style, row.order_no].filter(Boolean).join(' · ');
     return (
-      <span className="mv-cell">
-        {parts.map((p) => <span key={p} className={`mv-chip${tone}`}>{p}</span>)}
-      </span>
+      <CompactValueCell
+        values={parts}
+        tone={isSize ? 'size' : 'color'}
+        visible={VISIBLE_MULTI_VALUES}
+        context={context}
+      />
     );
   }
 

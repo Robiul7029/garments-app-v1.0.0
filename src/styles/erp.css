@@ -202,6 +202,150 @@
    does not sit flush against the bar's border. */
 .erp-tabpanel { padding-top: 2px; }
 .erp-tabpanel:focus { outline: none; }
+.cutting-tabbar {
+  position: sticky;
+  top: calc(var(--app-menu-bar-height, 61px) + 10px);
+  z-index: 700;
+  background: var(--erp-panel-2);
+  box-shadow: 0 6px 14px rgba(6, 12, 18, 0.32);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.cutting-tabbar .erp-tab { flex: 0 0 auto; }
+
+.washing-tabbar {
+  flex-wrap: wrap;
+  position: sticky;
+  top: calc(var(--app-menu-bar-height, 61px) + 10px);
+  z-index: 700;
+  background: var(--erp-panel-2);
+  box-shadow: 0 6px 14px rgba(6, 12, 18, 0.32);
+}
+.washing-panel { min-width: 0; }
+.washing-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 18px 0 24px; }
+.washing-kpi { display: flex; flex-direction: column; gap: 7px; padding: 16px; border: 1px solid #263341; border-radius: 12px; background: #111923; }
+.washing-kpi > span, .washing-kpi > small { color: #9aa8b7; font-size: 13px; }
+.washing-kpi > strong { color: #f1f5f9; font-size: 24px; }
+.washing-send-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 12px; }
+.washing-send-header h3 { margin: 0; }
+.washing-send-header .btn { flex: 0 0 auto; }
+.washing-send-header + .washing-send-form { margin-top: 0; }
+.washing-received-header { display: flex; justify-content: flex-end; margin: 18px 0 12px; }
+.washing-received-header + .washing-receive-form { margin-top: 0; }
+.washing-status-label { display: inline-flex; padding: 3px 8px; border-radius: 999px; background: rgba(34, 197, 94, 0.12); color: #86efac; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.washing-row-actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.washing-row-actions .btn { min-height: 0; }
+.washing-value-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.washing-value-chip { display: inline-flex; padding: 2px 6px; border: 1px solid #293849; border-radius: 999px; background: #172230; color: #d7e1eb; font-size: 11px; line-height: 1.4; white-space: nowrap; }
+.washing-more-button { padding: 2px 4px; border: 0; background: transparent; color: var(--erp-accent); font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.washing-more-button:hover { color: #7dd3fc; text-decoration: underline; }
+.washing-values-modal { max-width: 680px; }
+.washing-values-backdrop { z-index: 1300; background: rgba(3, 8, 15, 0.9); }
+.washing-values-modal { border-color: #3a4b60; background: #101923; box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72); }
+.washing-values-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.washing-values-modal-head h3 { margin: 0; }
+.washing-values-modal-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-height: 55vh; overflow-y: auto; }
+.washing-values-section { min-width: 0; padding: 12px; border: 1px solid #263341; border-radius: 9px; background: #0e151e; }
+.washing-values-section h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; color: #e6edf5; font-size: 13px; }
+.washing-values-section h4 span { color: #94a3b8; font-size: 11px; font-weight: 500; }
+.washing-edit-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.washing-edit-error { margin-top: 12px !important; color: #fca5a5 !important; }
+.washing-entry-form { margin: 18px 0 24px; }
+.washing-entry-form .form-actions { grid-column: 1 / -1; }
+.washing-entry-form.washing-send-form {
+  grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 9px;
+  padding: 12px;
+}
+.washing-send-form .form-field { min-width: 0; font-size: 11px; }
+.washing-send-form .form-field > input,
+.washing-send-form .form-field > select,
+.washing-send-form .washing-multi-select > summary {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.washing-send-form .form-actions { grid-column: auto; margin: 0; }
+.washing-send-form .form-actions .btn { padding: 8px 10px; white-space: nowrap; }
+.washing-send-form .washing-error { grid-column: 1 / -1; }
+.washing-option-field { min-width: 0; }
+.washing-multi-select { position: relative; min-width: 0; }
+.washing-multi-select > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 6px 8px;
+  font-size: 12px;
+  overflow: hidden;
+  border: 1px solid #263140;
+  border-radius: 6px;
+  background: #0b0f14;
+  color: #e6e9ed;
+  cursor: pointer;
+  list-style: none;
+}
+.washing-multi-select > summary::-webkit-details-marker { display: none; }
+.washing-multi-select > summary > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.washing-multi-placeholder { color: #8995a3; }
+.washing-multi-select.is-disabled > summary { cursor: not-allowed; opacity: 0.55; }
+.washing-multi-options {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  background: #111923;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
+}
+.washing-multi-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 5px;
+  color: #e6e9ed;
+  cursor: pointer;
+}
+.washing-multi-options label:hover { background: #1d2937; }
+.washing-multi-options input { accent-color: var(--erp-accent); }
+.washing-entry-form.washing-receive-form { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.washing-error { grid-column: 1 / -1; margin: 0; color: #fca5a5; }
+.washing-status-grid { display: grid; gap: 22px; }
+.washing-status-section h3 { display: flex; align-items: center; gap: 8px; }
+.washing-status-section h3 span { color: #94a3b8; font-size: 13px; }
+.washing-report-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
+.washing-report-filters .form-field { min-width: 150px; flex: 1 1 150px; }
+.washing-report-filters .btn { flex: 0 0 auto; }
+@media (max-width: 700px) {
+  .washing-tabbar { overflow-x: auto; flex-wrap: nowrap; }
+  .washing-tabbar .erp-tab { flex: 0 0 auto; }
+  .washing-entry-form.washing-receive-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1000px) {
+  .washing-entry-form.washing-send-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .washing-send-form .form-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .washing-entry-form.washing-send-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 380px) {
+  .washing-entry-form.washing-send-form { grid-template-columns: 1fr; }
+  .washing-edit-fields { grid-template-columns: 1fr; }
+}
 
 /* A legacy screen embedded in a tab keeps its own layout; this only trims the
    page padding it carried when it was a standalone sidebar destination, so the
@@ -211,6 +355,29 @@
 @media (max-width: 640px) {
   .erp-tab { padding: 11px 14px; font-size: 12.5px; }
   .erp-tabbar { border-radius: 8px; }
+}
+
+/* ---- Cutting Plan: the doors into the cutting book ----
+   Cutting Plan opens the plan table. The two screens that act on that plan
+   (Cutting Entry / Cutting Report) are entered from a band at the top of the
+   same page rather than from a sidebar sub-button, so they are one visible
+   click away without deepening the menu. */
+.cutting-plan-book-links {
+  display: flex; flex-wrap: wrap; gap: 14px;
+  align-items: center; justify-content: space-between;
+  background: var(--erp-panel);
+  border: 1px solid var(--erp-border); border-radius: var(--erp-radius);
+  padding: 14px 16px; margin-bottom: 18px;
+}
+.cutting-plan-book-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--erp-text); }
+.cutting-plan-book-sub { margin: 4px 0 0; color: var(--erp-muted); font-size: 12.5px; max-width: 62ch; }
+.cutting-plan-book-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.cutting-plan-book-link { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+
+@media (max-width: 640px) {
+  .cutting-plan-book-links { padding: 12px; }
+  .cutting-plan-book-actions { width: 100%; }
+  .cutting-plan-book-link { flex: 1 1 auto; justify-content: center; }
 }
 
 /* ---- States ---- */
@@ -261,6 +428,8 @@
      without backdrop-filter simply keep the dark overlay above. */
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
+  /* Above the sidebar menu (900 in index.css) and every page bar, so a dialog is
+     never painted under the navigation. */
   display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px;
 }
 .erp-modal {
@@ -682,3 +851,89 @@
   .qc-defect-grid { grid-template-columns: minmax(0, 1fr); }
   .qc-summary-table { min-width: 760px; }
 }
+
+/* ---- Daily Cutting Production Report -------------------------------------
+   The day sheet: a header strip of three fields, then the two editable tables
+   with their totals, the plan summary, and the signature block. Everything is
+   a plain borderless input inside a ruled cell, so the form reads like the
+   paper sheet it replaces — and prints like one. */
+.cdr-form { display: grid; gap: 18px; }
+.cdr-head-grid {
+  display: grid; gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  align-items: start;
+}
+.cdr-field { display: grid; gap: 6px; min-width: 0; }
+.cdr-field > span {
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.05em; color: var(--erp-muted);
+}
+.cdr-field input {
+  width: 100%; padding: 9px 11px; border-radius: 8px;
+  border: 1px solid var(--erp-border); background: var(--erp-panel-2);
+  color: var(--erp-text); font-size: 13px; font-family: inherit;
+}
+.cdr-field input:focus-visible {
+  outline: none; border-color: var(--erp-accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+}
+/* The planning summary takes two columns; the Total Plan box sits beside it. */
+.cdr-field-wide { grid-column: span 2; }
+@media (max-width: 640px) { .cdr-field-wide { grid-column: span 1; } }
+
+.cdr-section { display: grid; gap: 10px; }
+.cdr-section-title {
+  margin: 0; font-size: 14px; font-weight: 800; color: var(--erp-text);
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
+}
+.cdr-section-sub {
+  font-size: 11.5px; font-weight: 500; color: var(--erp-muted);
+  text-transform: none; letter-spacing: 0;
+}
+
+/* Editable cells. The padding is on the INPUT, not the cell, so the box fills
+   its column and every row is the same height. */
+.cdr-table { min-width: 760px; }
+.cdr-table tbody td { padding: 5px 6px; vertical-align: middle; }
+.cdr-cell {
+  width: 100%; padding: 7px 9px; border-radius: 6px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--erp-text); font-size: 13px; font-family: inherit;
+}
+.cdr-cell::placeholder { color: #55677d; }
+.cdr-cell:hover { border-color: var(--erp-border); }
+.cdr-cell:focus {
+  outline: none; border-color: var(--erp-accent);
+  background: var(--erp-panel-2);
+}
+.cdr-cell-num { text-align: right; font-variant-numeric: tabular-nums; }
+/* A number input shows its spinner inside a narrow cell; leave the room for it. */
+.cdr-cell-num::-webkit-outer-spin-button,
+.cdr-cell-num::-webkit-inner-spin-button { opacity: 0; }
+.cdr-cell-num:hover::-webkit-outer-spin-button,
+.cdr-cell-num:hover::-webkit-inner-spin-button { opacity: 1; }
+
+.cdr-table tfoot td {
+  padding: 9px 14px; border-top: 2px solid var(--erp-border);
+  background: var(--erp-panel-2); color: var(--erp-text);
+}
+
+.cdr-row-remove {
+  width: 26px; height: 26px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--erp-border); background: transparent;
+  color: var(--erp-muted); font-size: 13px; line-height: 1;
+}
+.cdr-row-remove:hover { border-color: var(--erp-critical); color: var(--erp-critical); }
+
+.cdr-add { justify-self: start; }
+.cdr-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.cdr-hint { margin: 0; font-size: 12px; color: var(--erp-muted); }
+.cdr-hint-warn { color: #fbbf24; }
+.cdr-errors { display: block; margin-bottom: 16px; }
+.cdr-errors ul { margin: 6px 0 0; padding-left: 18px; }
+.cdr-errors li { margin: 2px 0; }
+
+.cdr-footer { border-top: 1px solid var(--erp-border); padding-top: 16px; }
+.cdr-actions { justify-content: flex-end; }
+.cdr-btn-danger { border-color: var(--erp-critical); color: var(--erp-critical); }

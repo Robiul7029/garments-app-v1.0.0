@@ -1,0 +1,117 @@
+[
+  {
+    "label": "marked only",
+    "sheets": [
+      {
+        "marked": true,
+        "bulk": false,
+        "display": "block",
+        "visibility": "visible",
+        "height": 695,
+        "titleDisplay": "block",
+        "painted": true
+      }
+    ]
+  },
+  {
+    "label": "marked + one unmarked copy",
+    "sheets": [
+      {
+        "marked": true,
+        "bulk": false,
+        "display": "block",
+        "visibility": "visible",
+        "height": 695,
+        "titleDisplay": "block",
+        "painted": true
+      },
+      {
+        "marked": false,
+        "bulk": false,
+        "display": "none",
+        "visibility": "visible",
+        "height": 0,
+        "titleDisplay": "block",
+        "painted": false
+      }
+    ]
+  },
+  {
+    "label": "marked + unmarked + bulk",
+    "sheets": [
+      {
+        "marked": true,
+        "bulk": false,
+        "display": "block",
+        "visibility": "visible",
+        "height": 695,
+        "titleDisplay": "block",
+        "painted": true
+      },
+      {
+        "marked": false,
+        "bulk": false,
+        "display": "none",
+        "visibility": "visible",
+        "height": 0,
+        "titleDisplay": "block",
+        "painted": false
+      },
+      {
+        "marked": false,
+        "bulk": true,
+        "display": "none",
+        "visibility": "visible",
+        "height": 0,
+        "titleDisplay": "(no title)",
+        "painted": false
+      }
+    ]
+  },
+  {
+    "label": "marked + bulk (real page)",
+    "sheets": [
+      {
+        "marked": true,
+        "bulk": false,
+        "display": "block",
+        "visibility": "visible",
+        "height": 695,
+        "titleDisplay": "block",
+        "painted": true
+      },
+      {
+        "marked": false,
+        "bulk": true,
+        "display": "none",
+        "visibility": "visible",
+        "height": 0,
+        "titleDisplay": "(no title)",
+        "painted": false
+      }
+    ]
+  },
+  {
+    "label": "bulk job + worker sheet present",
+    "sheets": [
+      {
+        "marked": true,
+        "bulk": false,
+        "display": "none",
+        "visibility": "visible",
+        "height": 0,
+        "titleDisplay": "block",
+        "painted": false
+      },
+      {
+        "marked": false,
+        "bulk": true,
+        "display": "none",
+        "visibility": "visible",
+        "height": 0,
+        "titleDisplay": "(no title)",
+        "painted": false
+      }
+    ]
+  }
+]

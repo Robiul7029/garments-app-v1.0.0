@@ -112,6 +112,16 @@ describe('the capacity panel', () => {
     expect(html).toContain('Not saved yet');
   });
 
+  it('reports the master save as running, and refuses a second click while it does', () => {
+    // The master save also writes the line balancing and SMV distribution, so it can be
+    // pressed while a write is in flight only by mistake — the button says what it is doing.
+    const html = render(
+      <CapacityPanel operations={SHEET} settings={settings} onSettingsChange={() => { }} onSave={() => { }} saving />,
+    );
+    expect(html).toContain('Saving targets, line balancing and SMV distribution');
+    expect(html).toMatch(/disabled[^>]*>Saving…/);
+  });
+
   it('explains why the per-process rows do not sum to the line total', () => {
     // Without this the panel looks like it is adding up wrongly.
     const html = render(<CapacityPanel operations={SHEET} settings={settings} onSettingsChange={() => { }} />);

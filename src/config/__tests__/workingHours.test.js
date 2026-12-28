@@ -6,10 +6,18 @@ import {
   STANDARD_SHIFT_HOURS,
   PRODUCTIVE_SHIFT_HOURS,
   SHIFT_END_MINUTES,
+  SHIFT_START_TIME,
+  SHIFT_END_TIME,
+  WEEKEND_SHIFT_END_TIME,
+  WEEKEND_STANDARD_SHIFT_HOURS,
   productiveHours,
   overtimeHoursFrom,
   totalWorkingHours,
   dailyTargetFrom,
+  weekdayIndexFromDate,
+  isWeekendDate,
+  shiftEndTimeForDate,
+  standardHoursForDate,
 } from '../workingHours';
 
 /**
@@ -41,6 +49,31 @@ describe('the shift definition', () => {
   it('plans a full day at 10 productive hours', () => {
     expect(STANDARD_SHIFT_HOURS).toBe(10);
     expect(PRODUCTIVE_SHIFT_HOURS).toBe(10);
+  });
+
+  it('closes the weekend shift at 16:30, an 8 net-hour day', () => {
+    expect(WEEKEND_SHIFT_END_TIME).toBe('16:30');
+    expect(WEEKEND_STANDARD_SHIFT_HOURS).toBe(8);
+  });
+
+  it('names the day of the week from the stored date, and picks that day\'s shift', () => {
+    expect(weekdayIndexFromDate('2026-12-12')).toBe(6); // Saturday
+    expect(weekdayIndexFromDate('2026-12-13')).toBe(0); // Sunday
+    expect(weekdayIndexFromDate('2026-12-14')).toBe(1); // Monday
+    expect(weekdayIndexFromDate('2026-12-18')).toBe(5); // Friday
+    expect(weekdayIndexFromDate('')).toBeNull();
+
+    expect(isWeekendDate('2026-12-12')).toBe(true);
+    expect(isWeekendDate('2026-12-13')).toBe(true);
+    expect(isWeekendDate('2026-12-14')).toBe(false);
+
+    expect(SHIFT_START_TIME).toBe('08:00');
+    expect(SHIFT_END_TIME).toBe('18:30');
+    expect(shiftEndTimeForDate('2026-12-12')).toBe('16:30');
+    expect(shiftEndTimeForDate('2026-12-13')).toBe('16:30');
+    expect(shiftEndTimeForDate('2026-12-14')).toBe('18:30');
+    expect(standardHoursForDate('2026-12-12')).toBe(8);
+    expect(standardHoursForDate('2026-12-15')).toBe(10);
   });
 });
 

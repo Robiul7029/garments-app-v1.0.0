@@ -118,7 +118,10 @@ export function reportCurrentMonth(now = new Date()) {
  * order-only filter reports that order's complete history.
  */
 export function resolveReportFilters(filters = {}) {
-  const { from = '', to = '', month = '', orderNo = '', order_no = '' } = filters;
+  const {
+    from = '', to = '', month = '', orderNo = '', order_no = '',
+    orderId = '', orderStyle = '',
+  } = filters;
   const wantedOrder = String(orderNo || order_no || '').trim();
 
   const monthKey = /^\d{4}-\d{2}$/.test(String(month || '').trim()) ? String(month).trim() : '';
@@ -129,9 +132,11 @@ export function resolveReportFilters(filters = {}) {
     from: fromKey,
     to: toKey,
     orderNo: wantedOrder,
+    orderId: String(orderId || '').trim(),
+    orderStyle: String(orderStyle || '').trim(),
     hasDateFilter: Boolean(fromKey || toKey),
-    hasOrderFilter: Boolean(wantedOrder),
-    isFiltered: Boolean(fromKey || toKey || wantedOrder),
+    hasOrderFilter: Boolean(wantedOrder || orderId || orderStyle),
+    isFiltered: Boolean(fromKey || toKey || wantedOrder || orderId || orderStyle),
   };
 }
 
@@ -146,12 +151,20 @@ export function resolveReportFilters(filters = {}) {
  * filter is set, so an order-only report still shows a row whose date is missing.
  */
 export function matchesReportFilters(row = {}, resolved = {}) {
-  const { from = '', to = '', orderNo = '' } = resolved;
+  const { from = '', to = '', orderNo = '', orderId = '', orderStyle = '' } = resolved;
   const date = reportDateKey(row.date);
 
+  if (orderId) {
+    const rowId = String(row.orderId || row.order_id || '').trim();
+    if (rowId && rowId !== orderId) return false;
+  }
   if (orderNo) {
     const rowOrder = String(row.order_no || row.orderNo || '').trim();
     if (rowOrder.toLowerCase() !== orderNo.toLowerCase()) return false;
+  }
+  if (orderStyle) {
+    const rowStyle = String(row.style || row.styleNo || '').trim();
+    if (rowStyle.toLowerCase() !== orderStyle.toLowerCase()) return false;
   }
 
   if (from || to) {
@@ -183,15 +196,19 @@ export function filterReportRows(rows = [], resolved = {}) {
  * the order up a second time.
  */
 export function reportOrderOptions(orders = [], rows = []) {
-  const byNumber = new Map();
+  const byId = new Map();
 
   (Array.isArray(orders) ? orders : []).forEach((order) => {
     if (!order) return;
     const no = String(order.order_no || order.orderNo || order.poNo || '').trim();
+    const style = String(order.style || order.styleNo || '').trim();
     if (!no) return;
-    byNumber.set(no, {
-      value: no,
-      label: buildOrderLabel(no, order.style || order.styleNo || '', order.buyer || ''),
+    const id = String(order.id || order.orderId || `record:${no}:${style}`);
+    byId.set(id, {
+      value: id,
+      orderId: String(order.id || order.orderId || ''),
+      orderNo: no,
+      label: style || no,
       style: String(order.style || order.styleNo || '').trim(),
       buyer: String(order.buyer || '').trim(),
       status: String(order.status || '').trim(),
@@ -205,10 +222,15 @@ export function reportOrderOptions(orders = [], rows = []) {
   (Array.isArray(rows) ? rows : []).forEach((row) => {
     if (!row) return;
     const no = String(row.order_no || row.orderNo || '').trim();
-    if (!no || byNumber.has(no)) return;
-    byNumber.set(no, {
-      value: no,
-      label: buildOrderLabel(no, row.style || '', row.buyer || ''),
+    const style = String(row.style || row.styleNo || '').trim();
+    if (!no) return;
+    const id = String(row.orderId || row.order_id || `record:${no}:${style}`);
+    if (byId.has(id)) return;
+    byId.set(id, {
+      value: id,
+      orderId: String(row.orderId || row.order_id || ''),
+      orderNo: no,
+      label: style || no,
       style: String(row.style || '').trim(),
       buyer: String(row.buyer || '').trim(),
       status: '',
@@ -216,9 +238,31 @@ export function reportOrderOptions(orders = [], rows = []) {
     });
   });
 
-  return [...byNumber.values()].sort(
-    (a, b) => a.value.localeCompare(b.value, undefined, { numeric: true }),
-  );
+  const choices = [...byId.values()];
+  const styleCounts = new Map();
+  choices.forEach((option) => {
+    const key = option.style.toLowerCase();
+    if (key) styleCounts.set(key, (styleCounts.get(key) || 0) + 1);
+  });
+  const labelCounts = new Map();
+  choices.forEach((option) => {
+    if ((styleCounts.get(option.style.toLowerCase()) || 0) > 1) {
+      option.label = [option.style, option.orderNo].filter(Boolean).join(' — ');
+    } else {
+      option.label = option.style || option.orderNo;
+    }
+    const key = option.label.toLowerCase();
+    labelCounts.set(key, (labelCounts.get(key) || 0) + 1);
+  });
+  const duplicateLabels = new Map();
+  choices.forEach((option) => {
+    const key = option.label.toLowerCase();
+    if ((labelCounts.get(key) || 0) < 2) return;
+    const occurrence = (duplicateLabels.get(key) || 0) + 1;
+    duplicateLabels.set(key, occurrence);
+    option.label = `${option.label} (${occurrence})`;
+  });
+  return choices.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
 }
 
 /**
@@ -278,7 +322,8 @@ export function monthLabel(month) {
 export function describeReportFilters(filters = {}) {
   const resolved = resolveReportFilters(filters);
   const parts = [];
-  if (resolved.orderNo) parts.push(`Order ${resolved.orderNo}`);
+  if (resolved.orderStyle) parts.push(`Style ${resolved.orderStyle}`);
+  else if (resolved.orderNo) parts.push(`Order ${resolved.orderNo}`);
   if (filters.month) parts.push(monthLabel(filters.month));
   else if (resolved.from && resolved.to) parts.push(`${resolved.from} to ${resolved.to}`);
   else if (resolved.from) parts.push(`From ${resolved.from}`);

@@ -123,12 +123,12 @@ export default function DailyEmployeeSheet({ date, onEditEntry }) {
     const row = pendingDelete;
     setPendingDelete(null);
     if (!row) return;
-    const ids = new Set(row.entryIds || []);
+    const ids = new Set((row.entryIds || []).map(String));
     // The day's rows AFTER the deletes, computed from this render's list rather
     // than re-read from the store afterwards. The store's React state does not
     // update until the next render, so re-reading in this same tick could still
     // return the deleted rows — and the mirror would keep their ERP documents.
-    const remaining = rows.filter((r) => !ids.has(r.id));
+    const remaining = rows.filter((r) => !ids.has(String(r.id)));
     (row.entryIds || []).forEach((id) => deleteEntry('hourly-timesheet-rows', id));
     // Reconcile the ERP mirror for the day, so the deleted entries' ERP documents
     // go with them.

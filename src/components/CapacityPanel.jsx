@@ -30,6 +30,12 @@ export default function CapacityPanel({
   savedAt,
   canSave = true,
   readOnly = false,
+  // True while the master save is writing. Passed down from the page so the button can
+  // say what it is doing and refuse a second click.
+  saving = false,
+  // Whether the figures on screen differ from what was last written. Undefined when the
+  // page has no opinion, in which case the timestamp above is the whole story.
+  hasUnsavedChanges,
 }) {
   // The ONE input the sequential save check is stopped on, as { name, message }
   // — or null. Mirrors the Order Input / Process Sheet check: a single field is
@@ -38,6 +44,9 @@ export default function CapacityPanel({
   const [activeError, setActiveError] = useState(null);
   // Re-fires the tooltip animation when Save is pressed again on the same field.
   const [errorNonce, setErrorNonce] = useState(0);
+  // Set while the page is writing. The page owns the async write, so this only mirrors it
+  // for the brief moment between the click and the result.
+  const [submitting, setSubmitting] = useState(false);
 
   const capacity = useMemo(
     () => calculateCapacity(operations, settings),
@@ -84,7 +93,7 @@ export default function CapacityPanel({
    * form and the Process Sheet uploader share one definition of "the first thing
    * that is wrong".
    */
-  function handleSave() {
+  async function handleSave() {
     const raw = settings || {};
     const problem = firstInvalid(capacityRules(raw), raw);
     if (problem) {
@@ -92,7 +101,14 @@ export default function CapacityPanel({
       return;
     }
     setActiveError(null);
-    onSave?.({ settings: resolved, capacity });
+    // Awaited so a page that reports a refused write can be surfaced rather than being
+    // silently dropped. A panel stub that returns nothing is handled by `await undefined`.
+    setSubmitting(true);
+    try {
+      await onSave?.({ settings: resolved, capacity });
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   const rows = capacity.perProcess;
@@ -286,10 +302,21 @@ export default function CapacityPanel({
       {/* ---- Saving ---- */}
       <footer className="cap-foot">
         <div>
-          {savedAt ? (
+          {saving || submitting ? (
+            <span className="cap-hint" role="status">Saving targets, line balancing and SMV distribution…</span>
+          ) : savedAt ? (
             <span className="cap-saved">✔ Saved for this style on {savedAt}</span>
           ) : (
             <span className="cap-hint">Not saved yet — Daily Production uses the saved figures.</span>
+          )}
+          {/* The panel and the line-balancing section sit in one module and must not report
+              two different states for one plan. When the page says what it last wrote, the
+              panel defers to it: a saved record from an earlier session is still "saved",
+              but an edit made since then is "unsaved changes" here as well. */}
+          {!saving && !submitting && typeof hasUnsavedChanges === 'boolean' && (
+            <span className={hasUnsavedChanges ? 'cap-dirty' : undefined} role="status">
+              {hasUnsavedChanges ? ' · Unsaved changes on screen' : ''}
+            </span>
           )}
         </div>
         {canSave && !readOnly && (
@@ -297,8 +324,10 @@ export default function CapacityPanel({
             type="button"
             className="btn btn-primary btn-sm"
             onClick={handleSave}
+            disabled={saving || submitting}
+            title="Save the targets, the line balancing and the SMV distribution for this style in one go"
           >
-            Save targets for this style
+            {saving || submitting ? 'Saving…' : 'Save targets for this style'}
           </button>
         )}
       </footer>

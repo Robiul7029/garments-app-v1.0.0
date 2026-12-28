@@ -42,6 +42,10 @@ export const COLLECTIONS = {
 // agreed for the style yet. 10 hours matches the brief and the paper form.
 export const DEFAULT_WORKING_HOURS = 10;
 
+// What the Wash / Non-Wash dropdown on Order Input shows before it is touched, and
+// what an order that carries no value at all counts as. See ORDER_FIELDS below.
+export const DEFAULT_WASH_TYPE = 'Wash';
+
 // ---- Order field definitions ----------------------------------------------
 // `key` is the stored property. `aliases` are the other names an older row may
 // already use for the same thing, so a record saved before this form existed is
@@ -49,8 +53,27 @@ export const DEFAULT_WORKING_HOURS = 10;
 export const ORDER_FIELDS = [
   { name: 'buyer', label: 'Buyer', type: 'text', placeholder: 'H&M', group: 'order', required: true },
   { name: 'order_no', label: 'Order No', type: 'text', placeholder: 'PO-108', group: 'order', required: true },
+  { name: 'po_no', label: 'PO Number', type: 'text', placeholder: 'Enter PO Number', group: 'order' },
   { name: 'style', label: 'Style No', type: 'text', placeholder: 'STY-1003', group: 'order', required: true },
+  { name: 'model_no', label: 'Model Number', type: 'text', placeholder: 'MODEL-1003', group: 'order' },
+  { name: 'model_name', label: 'Model Name', type: 'text', placeholder: 'Classic Straight Pants', group: 'order' },
+  { name: 'work_type', label: 'Work Type / Product Description', type: 'text', placeholder: 'Pants / Classic straight-leg pants', group: 'order' },
   { name: 'item', label: 'Product / Item', type: 'text', placeholder: 'Basic Tee', group: 'order', required: true },
+  {
+    name: 'product_type',
+    label: 'Pants Type / Product Category',
+    type: 'select',
+    options: ['Pants', 'Shorts', 'Trousers', 'Jeans', 'Leggings', 'Other'],
+    group: 'order',
+  },
+  // Wash / Non-Wash sits DIRECTLY UNDER Product / Item, the second field of the grid.
+  // The Order & Style row is exactly four fields wide (Buyer, Order No, Style No,
+  // Product / Item), so Wash takes the FIRST cell of the next line — under Product —
+  // and PO Qty, Color and Size Range follow it on that line. It is OPTIONAL and
+  // defaults to Wash, so the form opens on a readable default rather than an empty
+  // box, and the user can put it back with one click. An order that was never asked
+  // about wash is therefore treated as a Wash order.
+  { name: 'wash_type', label: 'Wash / Non-Wash', type: 'select', options: ['Wash', 'Non-Wash'], defaultValue: DEFAULT_WASH_TYPE, group: 'order' },
   // Color and Size Range both hold SEVERAL values, so each gets a purpose-built
   // control (see COLOR/SIZE handling below). The stored value stays a plain
   // comma-separated STRING in both cases — that is the contract every existing
@@ -61,14 +84,14 @@ export const ORDER_FIELDS = [
   // Product / Item. Placing it after them dropped it onto a row of its own
   // with three empty cells and no obvious relation to the fields around it.
   { name: 'qty', label: 'PO Qty', type: 'number', placeholder: '5000', group: 'order', required: true },
-  { name: 'color', label: 'Color', type: 'color-tags', placeholder: 'Navy, Black, Red…', group: 'order', required: true },
-  { name: 'size_range', label: 'Size Range', type: 'size-multi', placeholder: 'XS, S, M, L, XL…', group: 'order', required: true },
+  { name: 'color', label: 'Color', type: 'color-tags', placeholder: '01, 16, 33…', group: 'order', required: true },
+  { name: 'size_range', label: 'Size Range', type: 'size-multi', placeholder: '23, 24, 25…', group: 'order', required: true },
   { name: 'order_date', label: 'Order Date', type: 'date', group: 'dates', alias: 'start_date' },
   { name: 'ship_date', label: 'Delivery Date', type: 'date', group: 'dates' },
   { name: 'floor', label: 'Floor', type: 'text', placeholder: 'Floor-2', group: 'floor' },
   { name: 'line_no', label: 'Line', type: 'text', placeholder: 'Line-03', group: 'floor', alias: 'line' },
   { name: 'shift', label: 'Shift', type: 'select', options: ['Morning', 'Evening', 'Night', 'General'], group: 'floor' },
-  { name: 'supervisor', label: 'Supervisor', type: 'employee-select', group: 'floor' },
+  { name: 'supervisor', label: 'Supervisor', type: 'supervisor-select', placeholder: 'Select Supervisor', group: 'floor' },
 ];
 
 /** The fields the order form shows, in the order it shows them. */
@@ -147,6 +170,61 @@ export function orderLabel(order) {
   const style = order.style || '(no style)';
   const orderNo = order.order_no || order.orderNo || '';
   return orderNo ? `${style} — ${orderNo}` : style;
+}
+
+/** Style-first picker options with an order ID as the value. */
+export function styleSelectorOptions(orders = []) {
+  const selectable = selectableOrders(orders);
+  const styleCounts = new Map();
+  selectable.forEach((order) => {
+    const style = String(order.style || order.styleNo || '').trim();
+    if (style) styleCounts.set(style, (styleCounts.get(style) || 0) + 1);
+  });
+
+  return selectable.map((order, index) => {
+    const style = String(order.style || order.styleNo || '').trim();
+    const orderNo = String(order.order_no || order.orderNo || order.po_no || order.poNo || '').trim();
+    const id = order.id ?? order.orderId;
+    const value = id === undefined || id === null || id === ''
+      ? `legacy:${style}:${orderNo}:${index}`
+      : String(id);
+    const label = style
+      ? (styleCounts.get(style) > 1 ? `${style} — ${orderNo || value}` : style)
+      : `No Style — ${orderNo || value}`;
+    return {
+      value,
+      label,
+      hint: [order.buyer, orderNo, order.qty ? `${order.qty} pcs` : ''].filter(Boolean).join(' · '),
+      order,
+    };
+  });
+}
+
+/** Resolves a picker value by unique ID first, then legacy Order No / Style values. */
+export function findOrderBySelection(orders = [], selection) {
+  const wanted = String(selection ?? '').trim();
+  if (!wanted) return null;
+  return orders.find((order) => String(order.id ?? order.orderId ?? '').trim() === wanted)
+    || orders.find((order) => String(order.order_no || order.orderNo || '').trim() === wanted)
+    || orders.find((order) => String(order.style || order.styleNo || '').trim() === wanted)
+    || null;
+}
+
+/** Resolves an existing saved row to its master order, preferring its ID. */
+export function findOrderForRecord(orders = [], row = {}) {
+  const id = row.orderId ?? row.order_id;
+  if (id !== undefined && id !== null && id !== '') {
+    const byId = orders.find((order) => String(order.id ?? order.orderId ?? '').trim() === String(id).trim());
+    if (byId) return byId;
+  }
+  const orderNo = String(row.order_no || row.orderNo || '').trim();
+  const style = String(row.style || row.styleNo || '').trim();
+  return orders.find((order) => (
+    String(order.order_no || order.orderNo || '').trim() === orderNo
+    && (!style || String(order.style || order.styleNo || '').trim() === style)
+  )) || orders.find((order) => orderNo && String(order.order_no || order.orderNo || '').trim() === orderNo)
+    || orders.find((order) => style && String(order.style || order.styleNo || '').trim() === style)
+    || null;
 }
 
 /** A stable identity for an order, so a picker can match on either key. */
@@ -308,7 +386,10 @@ export function sizesOf(order) {
  * range is actually written in on a tech pack.
  */
 export const SIZE_PRESETS = [
-  'XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL', '6XL',
+  '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34',
+  '35', '36', '37', '38', '40', '42', '44', '46', '48', '50', '52', '54',
+  '56', '58', '60', '62', '64', '90', '92', '94', '96', '98', '100', '102',
+  '104', '106', '110', '114', '118',
 ];
 
 /** The full ladder for a garment, used by the "all sizes" shortcut. */
@@ -316,8 +397,7 @@ export const FULL_SIZE_RANGE = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'];
 
 /** Common colours, offered as suggestions. Free text is still accepted. */
 export const COLOR_SUGGESTIONS = [
-  'Navy', 'Black', 'White', 'Red', 'Grey Melange', 'Charcoal',
-  'Maroon', 'Olive', 'Beige', 'Sky Blue', 'Bottle Green', 'Mustard',
+  '01', '16', '33', '40', '42', '44', '70', '72', '76', '83',
 ];
 
 /**
@@ -339,9 +419,14 @@ export function variantsOf(order) {
  */
 export function findOrderByStyle(orders = [], style) {
   if (!style) return null;
-  const wanted = String(style);
-  return orders.find((o) => String(o.style || '') === wanted)
-    || orders.find((o) => String(o.order_no || o.orderNo || '') === wanted)
+  const wanted = String(style).trim();
+  // ORDER NO FIRST. The order pickers store the order NUMBER in the form, but a
+  // style code can look like one ("35408" is a legal style as well as a legal
+  // order no). Matching style first would then return a DIFFERENT order than the
+  // one picked — and its colours, processes and target would all be the wrong
+  // ones. The number is what these forms actually hold, so it wins.
+  return orders.find((o) => String(o.order_no || o.orderNo || '').trim() === wanted)
+    || orders.find((o) => String(o.style || '').trim() === wanted)
     || null;
 }
 
@@ -370,14 +455,22 @@ export function orderPrefill(order, { capacity, today } = {}) {
   take('buyer');
   take('order_no');
   take('style');
+  take('model_no');
+  take('model_name');
+  take('product_type');
+  take('po_no');
   take('item');
   take('color');
   take('size_range');
+  take('wash_type');
   take('qty', 'po_qty');
   take('floor');
   take('line_no');
   take('shift');
   take('supervisor');
+  if (order.id !== undefined && order.id !== null) out.orderId = order.id;
+  if (order.id !== undefined && order.id !== null) out.order_id = order.id;
+  if (order.style || order.styleNo) out.styleNo = order.style || order.styleNo;
 
   // The day's own defaults. The production date is today unless the order carries
   // its own start date; hours and manpower come from the saved capacity, falling
@@ -472,20 +565,148 @@ export function headerIndex(headerRow = []) {
 }
 
 /**
+ * Loose header matching.
+ *
+ * The exact aliases above cover the usual spellings, but real sheets from a factory
+ * arrive as "OPERATION NAME (ENG)", "Operation\nName", "Op. Name", "Process/
+ * Sub-process" and a dozen other variations. A sheet whose header says one of those is
+ * still a perfectly good process sheet, so a header cell also matches when it CONTAINS
+ * an alias, or when it is the alias with punctuation/spacing/numbering stripped
+ * ("1. Operation" / "Operations:" / "op_nm").
+ *
+ * Matching is by category order, and the first header cell to claim a field keeps it,
+ * so "Operation" always wins over a later "Machine" that happens to contain "op".
+ */
+export function looseHeaderIndex(headerRow = []) {
+  const map = headerIndex(headerRow);
+  const normalise = (value) => String(value || '')
+    .toLowerCase()
+    // "1. Operation" / "#2 Operation" — the numbering is decoration, not a name.
+    .replace(/^\s*(?:#|no\.?|sr\.?)?\s*\d+\s*[.)-]?\s*/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+  // Longest alias first, so "standard minutes" beats "minutes" when both appear.
+  const candidates = Object.entries(COLUMN_ALIASES)
+    .flatMap(([field, aliases]) => aliases.map((alias) => ({ field, alias: normalise(alias) })))
+    .filter((c) => c.alias)
+    .sort((a, b) => b.alias.length - a.alias.length);
+
+  headerRow.forEach((raw, i) => {
+    const cell = normalise(raw);
+    if (!cell) return;
+    candidates.forEach(({ field, alias }) => {
+      if (map[field] !== undefined) return;
+      // Exact match on the cleaned cell, or the alias appearing inside it.
+      const hit = cell === alias
+        || cell.includes(alias)
+        // "opt" / "op" abbreviation used as the whole header.
+        || (alias.length <= 3 && cell === `${alias}s`);
+      if (hit) map[field] = i;
+    });
+  });
+  return map;
+}
+
+/**
+ * Does this row look like text rather than data?
+ *
+ * Used to find the operation column on a sheet with no recognisable header: a header
+ * label is a word ("Operation", "Process"), while a data row's first cell is often a
+ * serial number.
+ */
+function isTextCell(value) {
+  const text = String(value ?? '').trim();
+  return text !== '' && !/^-?\d+(\.\d+)?$/.test(text);
+}
+
+/**
+ * Picks the column that holds the operation NAMES when the header does not name one.
+ *
+ * The brief: a sheet that simply omits the word "Operation" must still parse rather
+ * than be refused. So the first column that is (a) not already claimed by another
+ * field, and (b) filled with text in the rows below the header, is taken as the
+ * operation column — the leftmost descriptive column is, in every process sheet this
+ * app has seen, the operation name.
+ *
+ * Returns `-1` when no column qualifies (a sheet of bare numbers has no operations).
+ */
+export function guessOperationColumn(headerRow = [], dataRows = [], cols = {}) {
+  const taken = new Set(Object.values(cols));
+  const sample = dataRows.slice(0, 25);
+  const width = Math.max(headerRow.length, ...sample.map((row) => (row || []).length), 0);
+
+  let best = -1;
+  let bestScore = 0;
+  for (let i = 0; i < width; i += 1) {
+    if (taken.has(i)) continue;
+    const filled = sample.filter((row) => isTextCell(row?.[i])).length;
+    if (filled === 0) continue;
+    // Prefer the column that carries the most text, and on a tie the leftmost one
+    // (which is the operation name on a sheet ordered "Operation | Machine | SMV").
+    if (filled > bestScore) { bestScore = filled; best = i; }
+  }
+  return best;
+}
+
+/**
  * Finds the header row: the first row that names at least two columns we need.
  * A sheet with a title band above the table is common, so row 1 cannot be
  * assumed — the search is bounded to the first 15 rows and stops at the first
  * row that looks like a table head.
+ *
+ * FLEXIBLE WHEN "Operation" IS MISSING. Rows are matched loosely first (see
+ * `looseHeaderIndex`), so "OPERATION NAME", "Op. Name" and "1. Operation" all count.
+ * If a row names other columns (Machine / SMV / Seconds / Section) but not the
+ * operation, the operation column is INFERRED by `guessOperationColumn` instead of the
+ * sheet being rejected — which is what the brief asks for. Only a sheet with no
+ * recognisable table at all returns null.
  */
 export function findHeaderRow(grid = [], limit = 15) {
-  for (let i = 0; i < Math.min(grid.length, limit); i += 1) {
-    const cols = headerIndex(grid[i] || []);
-    if (cols.operation !== undefined && Object.keys(cols).length >= 2) return { rowIndex: i, cols };
+  const scan = Math.min(grid.length, limit);
+
+  // 1. A row that names the operation column, loosely. Machine/SMV alongside it is a
+  //    bonus, not a requirement.
+  //
+  //    A ONE-CELL header (a sheet whose first row is just "Operation" above a single
+  //    column of names) is deliberately NOT accepted as the header when other columns
+  //    carry recognised header words — that row may itself be the first operation, and
+  //    treating it as a header would silently drop it. The scan below finds the real
+  //    header instead.
+  for (let i = 0; i < scan; i += 1) {
+    const row = grid[i] || [];
+    const cols = looseHeaderIndex(row);
+    if (cols.operation === undefined) continue;
+    const named = row.filter((cell) => String(cell ?? '').trim() !== '').length;
+    if (named >= 2) return { rowIndex: i, cols, inferred: false };
+    // Single-cell: accept only when NOTHING below names a column either, so the row
+    // stands alone as a one-column header.
+    const belowNames = grid.slice(i + 1, i + limit).some((r) => Object.keys(looseHeaderIndex(r || [])).length > 0);
+    if (!belowNames) return { rowIndex: i, cols, inferred: false };
   }
-  // Fall back to an operation-only sheet, which is still usable.
-  for (let i = 0; i < Math.min(grid.length, limit); i += 1) {
-    const cols = headerIndex(grid[i] || []);
-    if (cols.operation !== undefined) return { rowIndex: i, cols };
+  // 2. A row that names OTHER columns but not the operation: infer the operation
+  //    column from the text in the rows beneath it.
+  //
+  //    Only a row that names at least TWO fields counts as a header here. A single
+  //    word that happens to be an alias — a title band reading "SECTION 1" — is not a
+  //    table head, and treating it as one put "Machine" in the operation column.
+  //
+  //    A column already claimed by ANOTHER field is never chosen, so the "Machine"
+  //    column cannot become the operation just because its cells are text.
+  for (let i = 0; i < scan; i += 1) {
+    const cols = looseHeaderIndex(grid[i] || []);
+    if (Object.keys(cols).length < 2) continue;
+    const index = guessOperationColumn(grid[i] || [], grid.slice(i + 1), cols);
+    if (index >= 0) return { rowIndex: i, cols: { ...cols, operation: index }, inferred: true };
+  }
+  // 3. A completely unlabelled table — no row names any column.
+  //
+  //    There is no header row to find, so NONE is assumed: every text-bearing row is
+  //    data. Skipping row 0 as if it were a header silently lost the first operation,
+  //    which is exactly the row a supervisor checks first.
+  if (grid.every((row) => Object.keys(looseHeaderIndex(row || [])).length === 0)) {
+    const index = guessOperationColumn([], grid, {});
+    if (index >= 0) return { rowIndex: -1, cols: { operation: index }, inferred: true };
   }
   return null;
 }
@@ -498,11 +719,16 @@ export function findHeaderRow(grid = [], limit = 15) {
 export function parseOperations(grid = []) {
   const header = findHeaderRow(grid);
   if (!header) {
-    throw new Error('Could not find a header row. The sheet needs an "Operation" column (and ideally Machine and SMV).');
+    // Only a sheet with no readable table reaches here — not merely one missing the
+    // word "Operation", which `findHeaderRow` now infers. The message says what to do
+    // rather than which header is missing.
+    throw new Error('No readable table was found in this sheet. Keep one row of column headings above the data (for example Process, Machine, SMV) and try again.');
   }
   const { rowIndex, cols } = header;
   const rows = [];
-  for (let i = rowIndex + 1; i < grid.length; i += 1) {
+  // `rowIndex: -1` means the sheet had no header row at all (every row is data), so
+  // reading starts at the first row rather than one below it.
+  for (let i = Math.max(0, rowIndex + 1); i < grid.length; i += 1) {
     const line = grid[i] || [];
     const operation = String(line[cols.operation] ?? '').trim();
     if (!operation) continue;
@@ -853,7 +1079,7 @@ export function dirtyAgainstSheet(draft, sheet) {
   if (!sheet) return true;
 
   const SHEET_FIELDS = [
-    'style', 'order_no', 'buyer', 'totalSmv', 'totalSmvSeconds',
+    'order_id', 'orderId', 'style', 'order_no', 'buyer', 'totalSmv', 'totalSmvSeconds',
     'totalGarmentSmv', 'targetBuffer', 'lineOutputProcess', 'manpower',
     'inputProcess', 'outputProcess', 'lineInputProcess', 'workingHours', 'efficiency',
   ];

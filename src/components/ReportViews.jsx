@@ -85,21 +85,33 @@ export function ProductionReportView() {
 
   const rows = useMemo(() => {
     const combined = hourlyRows.length ? hourlyRows : dailyRows;
-    const byOrder = new Map(orders.map((order) => [String(order.order_no || order.orderNo || order.style || ''), order]));
     return combined.map((row) => {
       const orderKey = String(row.order_no || row.style || '');
-      const order = byOrder.get(orderKey) || orders.find((candidate) => String(candidate.style || '') === String(row.style || '')) || {};
+      const order = orders.find((candidate) => (
+        row.orderId && String(candidate.id || candidate.orderId || '') === String(row.orderId)
+      )) || orders.find((candidate) => (
+        String(candidate.order_no || candidate.orderNo || '') === orderKey
+        && (!row.style || String(candidate.style || candidate.styleNo || '') === String(row.style))
+      )) || orders.find((candidate) => String(candidate.style || candidate.styleNo || '') === String(row.style || '')) || {};
       const quantity = rowOutputForReport(row);
       const hoursCount = Object.keys(row.hours || {}).filter((hour) => Number(row.hours[hour]) > 0).length;
       const target = Number(row.daily_target ?? row.dailyTarget) || (Number(row.target) || targetForProcess(row.process)) * Math.max(1, hoursCount || Number(row.working_hours) || 1);
       const due = dueLabel(target, quantity);
-      return { ...row, order_no: row.order_no || order.order_no || order.poNo || '', style: row.style || order.style || '', po_qty: row.po_qty ?? order.qty ?? order.totalQty ?? '', quantity, target, due: due.label, ok: due.ok };
+      return {
+        ...row,
+        orderId: row.orderId || row.order_id || order.id || order.orderId || '',
+        order_no: row.order_no || row.orderNo || order.order_no || order.orderNo || order.poNo || '',
+        style: row.style || order.style || order.styleNo || '',
+        po_qty: row.po_qty ?? order.qty ?? order.totalQty ?? '',
+        quantity, target, due: due.label, ok: due.ok,
+      };
     });
   }, [dailyRows, hourlyRows, orders]);
 
   // The Order dropdown: every order the master holds (active AND archived) plus
   // every order number present on a production row.
   const orderOptions = useMemo(() => reportOrderOptions(orders, rows), [orders, rows]);
+  const selectedOrderOption = orderOptions.find((option) => option.value === filters.orderNo) || null;
 
   // The months that actually contain production, so the picker can say which ones
   // have data rather than sending the reader through empty ones.
@@ -108,15 +120,18 @@ export function ProductionReportView() {
   // One resolved window + one order key, so every figure below agrees.
   const resolved = useMemo(() => resolveReportFilters({
     ...filters,
-    orderNo: filters.orderNo === 'all' ? '' : filters.orderNo,
-  }), [filters]);
+    orderNo: selectedOrderOption?.orderNo || '',
+    orderId: selectedOrderOption?.orderId || '',
+    orderStyle: selectedOrderOption?.style || '',
+  }), [filters, selectedOrderOption]);
 
   const filtered = useMemo(() => filterReportRows(rows, resolved), [rows, resolved]);
 
   const filterSummary = useMemo(() => describeReportFilters({
     ...filters,
-    orderNo: filters.orderNo === 'all' ? '' : filters.orderNo,
-  }), [filters]);
+    orderNo: selectedOrderOption?.orderNo || '',
+    orderStyle: selectedOrderOption?.style || '',
+  }), [filters, selectedOrderOption]);
 
   const running = filtered.filter((row) => !row.completed && !row.previousOrder && !['Completed', 'Closed', 'Archived', 'Inactive', 'Cancelled', 'Shipped'].includes(String(row.status || '')));
   const previous = filtered.filter((row) => row.completed || row.previousOrder || ['Completed', 'Closed', 'Archived', 'Inactive', 'Cancelled', 'Shipped'].includes(String(row.status || '')));
@@ -141,8 +156,6 @@ export function ProductionReportView() {
 
   return (
     <div className="module">
-      <div className="module-header"><h2>📈 Production Report</h2></div>
-
       <section className="dp-entry-card">
         <h3 className="dp-card-title">Report Filters</h3>
         <div className="dp-detail-grid">
@@ -179,9 +192,9 @@ export function ProductionReportView() {
             {monthOptions.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
           </datalist>
           <label className="form-field">
-            <span>Order</span>
+            <span>Style No</span>
             <select value={filters.orderNo} onChange={(event) => setFilter({ orderNo: event.target.value })}>
-              <option value="all">All Orders</option>
+              <option value="all">All styles</option>
               {orderOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}{option.archived ? ' · Archived' : ''}
@@ -306,13 +319,21 @@ export function FinishingReportView() {
   const rows = getData('finishing-production');
 
   const computed = rows.map((r) => {
-    const target = targetForProcess(r.process);
+    const isFinishingEntry = r.packed_qty !== undefined || r.trimmed_qty !== undefined;
+    const target = isFinishingEntry ? '' : targetForProcess(r.process);
     return { ...r, target };
   });
 
   const columns = [
-    { name: 'employee', label: 'Worker Name' }, { name: 'date', label: 'Date' }, { name: 'style', label: 'Style' },
+    { name: 'employee', label: 'Worker Name' }, { name: 'date', label: 'Date' }, { name: 'style', label: 'Style No' },
+    { name: 'order_no', label: 'Order No' }, { name: 'po_no', label: 'PO Number' }, { name: 'buyer', label: 'Buyer' },
+    { name: 'color', label: 'Color' }, { name: 'po_qty', label: 'PO Qty' },
     { name: 'process', label: 'Process' }, { name: 'target', label: 'Target' }, { name: 'quantity', label: 'Output Quantity' },
+    { name: 'floor', label: 'Floor' }, { name: 'line', label: 'Line' }, { name: 'table', label: 'Table' },
+    { name: 'trimmed_qty', label: 'Trimmed / Checked' }, { name: 'ironed_qty', label: 'Ironed / Pressed' },
+    { name: 'packed_qty', label: 'Packed / Final' }, { name: 'alter_qty', label: 'Alter' },
+    { name: 'reject_qty', label: 'Reject' }, { name: 'manpower', label: 'Manpower' },
+    { name: 'hours', label: 'Hours' }, { name: 'remarks', label: 'Remarks' },
   ];
 
   return (
@@ -329,7 +350,7 @@ export function FinishingReportView() {
           <tbody>
             {computed.length === 0 && <tr><td colSpan={columns.length} className="empty-row">No entries yet.</td></tr>}
             {computed.map((r) => (
-              <tr key={r.id}>{columns.map((c) => <td key={c.name}>{r[c.name]}</td>)}</tr>
+              <tr key={r.id}>{columns.map((c) => <td key={c.name}>{r[c.name] ?? '—'}</td>)}</tr>
             ))}
           </tbody>
         </table>

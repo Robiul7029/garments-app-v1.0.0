@@ -51,9 +51,9 @@ export default function OrderManagementTabs() {
 
   return (
     <div className="module oi-tabs-module">
-      <div className="module-header">
-        <h2 style={{ margin: 0 }}>📑 Order Management</h2>
-      </div>
+      {/* No page title here on purpose: the drawer already names this destination
+          "Order Management", so a heading repeating it put the same words twice on
+          one screen. The tab bar below names the three views instead. */}
 
       {/* The tab bar. `role="tablist"` and roving arrow keys, so it is a real
           tab control to a screen reader rather than three styled buttons. */}

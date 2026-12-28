@@ -1,0 +1,13 @@
+[
+  {
+    "tag": "H1",
+    "cls": "attendance-print-title",
+    "text": "Smart Attendance — Monthly Report",
+    "top": 101,
+    "left": 19,
+    "height": 21,
+    "display": "block",
+    "visibility": "visible",
+    "position": "static"
+  }
+]

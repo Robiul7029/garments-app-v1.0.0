@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useData } from '../context/DataContext';
 import { useRole } from '../context/RoleContext';
+import { findOrderBySelection, findOrderForRecord, styleSelectorOptions } from '../config/orderWorkflow';
 import SearchableSelect from './SearchableSelect';
 import LineOutputOverrideModal from './LineOutputOverrideModal';
 import {
@@ -54,31 +55,37 @@ export default function LineOutputPanel({ date }) {
 
   // The style/order the panel is showing. Defaults to the first order that has
   // production today, so the panel opens on something useful rather than blank.
-  const [style, setStyle] = useState('');
+  const [orderSelection, setOrderSelection] = useState('');
   // The figure being typed, before it is confirmed.
   const [draftValue, setDraftValue] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const orderOptions = useMemo(
-    () => orders
-      .filter((o) => o && (o.style || o.order_no))
-      .map((o) => ({ value: o.style || o.order_no, label: o.style || o.order_no, hint: o.buyer || '' })),
-    [orders],
-  );
+  const orderOptions = useMemo(() => styleSelectorOptions(orders), [orders]);
 
   // The order the panel is working on — the chosen one, or the first with output
   // today so the panel is never empty on a day that has production.
-  const activeStyle = useMemo(() => {
-    if (style) return style;
+  const activeOrder = useMemo(() => {
+    if (orderSelection) {
+      return orderOptions.find((option) => option.value === orderSelection)?.order
+        || findOrderBySelection(orders, orderSelection)
+        || null;
+    }
     const today = String(date || '').slice(0, 10);
     const row = rows.find((r) => String(r.date || '').slice(0, 10) === today && (r.style || r.order_no));
-    return row ? (row.style || row.order_no) : '';
-  }, [style, rows, date]);
+    return row ? findOrderForRecord(orders, row) : null;
+  }, [orderSelection, orderOptions, orders, rows, date]);
 
-  const activeOrder = useMemo(
-    () => orders.find((o) => String(o.style || o.order_no) === String(activeStyle)) || null,
-    [orders, activeStyle],
+  const activeStyle = useMemo(
+    () => activeOrder?.style || activeOrder?.styleNo || '',
+    [activeOrder],
   );
+  const activeOrderValue = orderOptions.find((option) => (
+    String(option.order?.id ?? option.order?.orderId ?? '') === String(activeOrder?.id ?? activeOrder?.orderId ?? '')
+    && Boolean(activeOrder?.id || activeOrder?.orderId)
+  ))?.value || orderOptions.find((option) => (
+    String(option.order?.order_no || option.order?.orderNo || '') === String(activeOrder?.order_no || activeOrder?.orderNo || '')
+    && String(option.order?.style || option.order?.styleNo || '') === String(activeOrder?.style || activeOrder?.styleNo || '')
+  ))?.value || orderSelection;
 
   const sheet = useMemo(
     () => latestSheetForStyle(sheets, { style: activeStyle, order_no: activeOrder?.order_no }),
@@ -156,12 +163,12 @@ export default function LineOutputPanel({ date }) {
           <span className="dp-card-sub">summed operator output for the designated process</span>
         </h3>
         <label className="form-field dp-line-output-style">
-          <span>Style / Order</span>
+          <span>Style No</span>
           <SearchableSelect
-            value={activeStyle}
-            onChange={setStyle}
+            value={activeOrderValue}
+            onChange={setOrderSelection}
             options={orderOptions}
-            placeholder="Search style or order no…"
+            placeholder="Select style..."
             emptyMessage="No orders yet"
             ariaLabel="Select the style whose line output to show"
           />

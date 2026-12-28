@@ -11,6 +11,7 @@ import { useLineInputWipSources } from '../../../hooks/useLineInputWip';
 import {
   inputQtyOf, inputLineOf, inputOrderOf, summariseWip, summariseWipTotals, wipDateKey,
 } from '../../../config/lineInputWip';
+import { styleSelectorOptions } from '../../../config/orderWorkflow';
 
 /**
  * ROBIUL GARMENTS ERP — Line Input Entry.
@@ -44,6 +45,9 @@ function localDateTimeValue(when = new Date()) {
 }
 
 const BLANK = {
+  order_selection: '',
+  order_id: '',
+  orderId: '',
   order_no: '',
   style: '',
   color: '',
@@ -76,19 +80,25 @@ export default function LineInputEntry() {
   // without the entry form — instead of a full-page refusal.
   const canWrite = permissions.canCreate(MODULE.LINE_INPUT);
 
-  /**
-   * The Order No dropdown is fed from two places: the ERP order master, and the
-   * order numbers already present on recorded inputs. The second matters because
-   * this screen must work on a deployment where the order master is not yet
-   * populated — a supervisor cannot be blocked by master data that does not
-   * exist. The input is still a free-text field with suggestions, not a closed
-   * list, for the same reason.
-   */
   const orderChoices = useMemo(() => {
-    const seen = new Set();
-    orders.forEach((o) => { if (o.orderNo) seen.add(String(o.orderNo).trim()); });
-    inputs.forEach((r) => { const v = inputOrderOf(r); if (v) seen.add(v); });
-    return [...seen].sort((a, b) => a.localeCompare(b));
+    const options = styleSelectorOptions(orders);
+    const known = new Set(options.map((option) => (
+      `${String(option.order?.order_no || option.order?.orderNo || '').toLowerCase()}|${String(option.order?.style || option.order?.styleNo || '').toLowerCase()}`
+    )));
+    inputs.forEach((row, index) => {
+      const orderNo = inputOrderOf(row);
+      const style = String(row.style || row.styleNo || '').trim();
+      const key = `${orderNo.toLowerCase()}|${style.toLowerCase()}`;
+      if (!orderNo || known.has(key)) return;
+      options.push({
+        value: String(row.orderId || row.order_id || `legacy:${orderNo}:${style}:${index}`),
+        label: style ? `${style} — ${orderNo}` : orderNo,
+        hint: '',
+        order: { id: '', orderId: row.orderId || row.order_id || '', order_no: orderNo, style },
+      });
+      known.add(key);
+    });
+    return options;
   }, [orders, inputs]);
 
   const styleChoices = useMemo(() => {
@@ -165,8 +175,9 @@ export default function LineInputEntry() {
     // there to answer faster.
     // Filed under Daily Production (appData/production/lineInputs) with the rest of the
     // line's records — see config/dataCategories.js.
+    const { order_selection: _orderSelection, ...record } = form;
     const result = await erp.save(C.LINE_INPUTS, {
-      ...form,
+      ...record,
       inputQty: toNumber(form.inputQty),
     }, { module: MODULE.LINE_INPUT, categorize: true });
     setBusy(false);
@@ -291,9 +302,18 @@ function LineInputForm({
       <form className="erp-form" onSubmit={onSubmit} noValidate>
         <div className="erp-form-grid">
           <Field
-            label="Order No" name="order_no" required value={form.order_no} error={errors.order_no}
-            list="li-order-options" placeholder="e.g. PO-1024"
-            onChange={(v) => onChange('order_no', v)}
+            label="Style No" name="order_selection" required value={form.order_selection} error={errors.order_no}
+            options={orderChoices}
+            placeholder="Select style..."
+            onChange={(value) => {
+              const choice = orderChoices.find((option) => option.value === value);
+              const order = choice?.order || {};
+              onChange('order_selection', value);
+              onChange('order_id', order.id || order.orderId || '');
+              onChange('orderId', order.id || order.orderId || '');
+              onChange('order_no', order.order_no || order.orderNo || value);
+              onChange('style', order.style || order.styleNo || value);
+            }}
           />
           <Field
             label="Style" name="style" required value={form.style} error={errors.style}
@@ -364,11 +384,7 @@ function LineInputForm({
           />
         </label>
 
-        {/* Suggestions only. The fields stay free text so the form works before
-            the order / line master is populated. */}
-        <datalist id="li-order-options">
-          {orderChoices.map((o) => <option key={o} value={o} />)}
-        </datalist>
+        {/* Legacy style, color and line values remain available as suggestions. */}
         <datalist id="li-style-options">
           {styleChoices.map((s) => <option key={s} value={s} />)}
         </datalist>
@@ -395,7 +411,7 @@ function LineInputForm({
 }
 
 /** A labelled text / number / datetime field. The error sits under its own field. */
-function Field({ label, name, value, error, onChange, type = 'text', list, placeholder, unit, required, ...rest }) {
+function Field({ label, name, value, error, onChange, type = 'text', list, options, placeholder, unit, required, ...rest }) {
   const id = `li-field-${name}`;
   const errorId = `${id}-error`;
   return (
@@ -404,20 +420,37 @@ function Field({ label, name, value, error, onChange, type = 'text', list, place
         {label}{required && <span className="erp-field-required" aria-hidden="true"> *</span>}
       </span>
       <span className="erp-field-control">
-        <input
-          id={id}
-          className="erp-input"
-          name={name}
-          type={type}
-          value={value}
-          list={list}
-          placeholder={placeholder}
-          required={required}
-          aria-invalid={error ? 'true' : undefined}
-          aria-describedby={error ? errorId : undefined}
-          onChange={(e) => onChange(e.target.value)}
-          {...rest}
-        />
+        {Array.isArray(options) && options.length > 0 ? (
+          <select
+            id={id}
+            className="erp-input"
+            name={name}
+            value={value}
+            required={required}
+            aria-invalid={error ? 'true' : undefined}
+            aria-describedby={error ? errorId : undefined}
+            onChange={(e) => onChange(e.target.value)}
+            {...rest}
+          >
+            <option value="">{placeholder || 'Select...'}</option>
+            {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        ) : (
+          <input
+            id={id}
+            className="erp-input"
+            name={name}
+            type={type}
+            value={value}
+            list={list}
+            placeholder={placeholder}
+            required={required}
+            aria-invalid={error ? 'true' : undefined}
+            aria-describedby={error ? errorId : undefined}
+            onChange={(e) => onChange(e.target.value)}
+            {...rest}
+          />
+        )}
         {unit && <span className="erp-field-unit" aria-hidden="true">{unit}</span>}
       </span>
       {error && <span className="erp-field-error" id={errorId}>{error}</span>}

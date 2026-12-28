@@ -9,6 +9,10 @@ import './styles/erp.css';
 // the one screen that renders that root class. Loaded last so it wins the
 // cascade on that screen without needing a single `!important`.
 import './styles/rge-dashboard.css';
+// The Quality Management module's own design system, scoped under `.qm-` and
+// resolving every colour through its own variables, so it supports light and
+// dark mode without touching a single legacy rule.
+import './styles/quality.css';
 import { purgeStaleEmployeeStorage } from './config/employeeSeedRepair';
 
 // Runs BEFORE React mounts, and before the sign-in gate can short-circuit

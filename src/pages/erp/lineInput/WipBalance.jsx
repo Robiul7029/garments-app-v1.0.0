@@ -40,7 +40,7 @@ export default function WipBalance() {
   const [line, setLine] = useState('');
 
   const filters = useMemo(() => ({
-    date, from: date ? '' : from, to: date ? '' : to, order_no: order, line_no: line,
+    date, from: date ? '' : from, to: date ? '' : to, order_id: order, line_no: line,
   }), [date, from, to, order, line]);
 
   const {
@@ -200,10 +200,10 @@ function BalanceFilters({
           <input type="date" className="erp-input" value={to} onChange={(e) => { onTo(e.target.value); if (e.target.value) onDate(''); }} />
         </label>
         <label className="erp-field erp-field-inline">
-          <span className="erp-field-label">Order No</span>
-          <select className="erp-input" value={order} onChange={(e) => onOrder(e.target.value)} aria-label="Filter by order number">
-            <option value="">All orders ({orderOptions.length})</option>
-            {orderOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+          <span className="erp-field-label">Style No</span>
+          <select className="erp-input" value={order} onChange={(e) => onOrder(e.target.value)} aria-label="Filter by style">
+            <option value="">All styles ({orderOptions.length})</option>
+            {orderOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
         <label className="erp-field erp-field-inline">

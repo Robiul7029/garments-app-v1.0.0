@@ -253,10 +253,8 @@ export default function LeaveAttendance() {
 
   return (
     <div className="module-page leave-attendance-page">
-      <div className="module-header">
-        <h2>🗓️ Leave Attendance</h2>
-        <p className="hint">Synced automatically from Smart Attendance — leave records are read from the attendance collection.</p>
-      </div>
+      {/* No repeated heading — the page name is in the top header. */}
+      <p className="hint">Synced automatically from Smart Attendance — leave records are read from the attendance collection.</p>
 
       <div className="attendance-toolbar">
         <div className="attendance-tabs" role="tablist">

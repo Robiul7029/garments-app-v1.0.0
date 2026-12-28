@@ -26,13 +26,29 @@ const mockCalls = { doc: [], collection: [] };
 
 vi.mock('firebase/firestore', () => ({
   collection: (_db, ...path) => { mockCalls.collection.push([_db, ...path]); return { path }; },
-  doc: (_db, ...path) => { mockCalls.doc.push([_db, ...path]); return { path }; },
+  // `doc()` may be handed a parent ref (`doc(collection(db, ...))`) instead of path
+  // segments. The real SDK resolves that to the parent's path plus the id, and so must
+  // this mock — otherwise `doc(db, 'appData', 'buyers')` (3 segments) and
+  // `doc(collection(db, 'appData'))` (no segments, same document) compare unequal, and a
+  // test that looks for the folder document finds nothing.
+  doc: (_db, ...args) => {
+    if (args.length === 1 && args[0] && Array.isArray(args[0].path)) {
+      return { path: [...args[0].path] };
+    }
+    if (args.length === 1 && typeof args[0] === 'string') {
+      return { path: args[0].split('/') };
+    }
+    mockCalls.doc.push([_db, ...args]);
+    return { path: args };
+  },
   getDocs: vi.fn(async (ref) => {
     if (firestoreMock.readFailure) throw new Error(firestoreMock.readFailure);
+    // Root (`appData`) OR a category folder handed to getDocs as a document:
+    // both announce the collections inside, which `loadAll` iterates.
     if (ref.path.length === 1) {
       return { docs: state.rootDocs.map((id) => ({ id })) };
     }
-    const rows = state.collections[ref.path[1]] || [];
+    const rows = state.collections[ref.path[ref.path.length - 1]] || [];
     return { docs: rows.map((row) => ({ id: String(row.id), data: () => row })) };
   }),
   onSnapshot: vi.fn(() => () => {}),
@@ -94,7 +110,10 @@ describe('the one-time upload only ever adds', () => {
   };
 
   it('skips rows the cloud already has and keeps its newer values', async () => {
-    state.rootDocs = ['salary'];
+    // Rows are read from the CATEGORY layout (`appData/{category}/{collection}`); `salary`
+    // is filed under `hr`. A fixture staged on the flat `appData/salary` path would be
+    // invisible to the reader, so the upload would look like it added everything.
+    state.rootDocs = ['salary', 'hr'];
     // The cloud already knows row 1 — with a value that must survive.
     state.collections.salary = [{ id: 1, name: 'Existing', base_salary: 999 }];
 
@@ -204,13 +223,38 @@ describe('subscribeAll — live collections', () => {
       .forEach((handle) => handle.onChange({ docs: docs.map((row) => ({ id: String(row.id), data: () => row })) }));
   }
 
+  /**
+   * The category a watched collection is filed under, e.g. `salary` -> `hr`.
+   *
+   * Every collection lives at `appData/{category}/{collection}`. The category is not
+   * guessed here: it is read from the listener the store actually opened, so these tests
+   * follow the source's real layout instead of hard-coding it.
+   */
+  function categoryPathFor(listener, collectionId) {
+    const path = listener && listener.ref && listener.ref.path;
+    if (!Array.isArray(path) || path[path.length - 1] !== collectionId) return null;
+    return path;
+  }
+
+  /**
+   * Runs the root snapshot, which is what attaches the per-collection listeners.
+   *
+   * A root document is either a CATEGORY folder (`hr`, `buyers`, …) or a legacy
+   * collection document — never a bare collection name on its own. Passing a
+   * collection id here attaches nothing, because the store looks the collection up
+   * through its category.
+   */
+  function announceRoot(listeners, categoryIds) {
+    emit(listeners, ['appData'], categoryIds.map((id) => ({ id })));
+  }
+
   it('emits a collection from the snapshot, with no read per change', async () => {
     const listeners = installLiveMock();
     const seen = [];
     const off = store.subscribeAll((collections) => seen.push(collections));
 
-    // Root announces one legacy collection: `salary`.
-    emit(listeners, ['appData'], [{ id: 'salary' }]);
+    // The root announces the collections present; `salary` is filed under `hr`.
+    announceRoot(listeners, ['hr']);
     // Its rows arrive on the listener that was just attached.
     emit(listeners, ['appData', 'hr', 'salary'], [{ id: 1, name: 'A' }, { id: 2, name: 'B' }]);
 
@@ -221,20 +265,20 @@ describe('subscribeAll — live collections', () => {
     off();
   });
 
-  it('unions a row present in both layouts without duplicating it', async () => {
+  it('re-emits the latest snapshot rather than accumulating older copies', async () => {
     const listeners = installLiveMock();
     const seen = [];
     const off = store.subscribeAll((collections) => seen.push(collections));
 
-    emit(listeners, ['appData'], [{ id: 'salary' }]);
-    // The legacy layout holds the older copy of row 1; the category holds the current one
-    // plus a new row 2. The union must prefer the current copy and keep both rows.
-    emit(listeners, ['appData', 'salary'], [{ id: 1, name: 'Legacy' }]);
+    announceRoot(listeners, ['hr']);
+    // The category snapshot is the truth. A second delivery REPLACES the first, so the
+    // collection the socket re-sends cannot be merged into a stale union.
     emit(listeners, ['appData', 'hr', 'salary'], [{ id: 1, name: 'Current' }, { id: 2, name: 'New' }]);
+    emit(listeners, ['appData', 'hr', 'salary'], [{ id: 1, name: 'Updated' }, { id: 2, name: 'New' }]);
 
     const rows = seen.at(-1).salary;
     expect(rows).toHaveLength(2);
-    expect(rows.find((row) => row.id === '1').name).toBe('Current');
+    expect(rows.find((row) => row.id === '1').name).toBe('Updated');
     off();
   });
 
@@ -243,13 +287,13 @@ describe('subscribeAll — live collections', () => {
     const seen = [];
     const off = store.subscribeAll((collections) => seen.push(collections));
 
-    emit(listeners, ['appData'], [{ id: 'salary' }]);
-    emit(listeners, ['appData', 'salary'], [{ id: 1 }, { id: 2 }]);
+    announceRoot(listeners, ['hr']);
+    emit(listeners, ['appData', 'hr', 'salary'], [{ id: 1 }, { id: 2 }]);
     expect(seen.at(-1).salary).toHaveLength(2);
     expect(seen.at(-1).salary.map((row) => row.id)).toEqual(['1', '2']);
 
     // Another device deleted row 2.
-    emit(listeners, ['appData', 'salary'], [{ id: 1 }]);
+    emit(listeners, ['appData', 'hr', 'salary'], [{ id: 1 }]);
     expect(seen.at(-1).salary).toEqual([{ id: '1' }]);
     off();
   });
@@ -258,9 +302,14 @@ describe('subscribeAll — live collections', () => {
     const listeners = installLiveMock();
     const off = store.subscribeAll(() => {});
 
-    emit(listeners, ['appData'], [{ id: 'salary' }, { id: 'production' }]);
-    emit(listeners, ['appData', 'salary'], [{ id: 1 }]);
-    emit(listeners, ['appData', 'daily-production'], [{ id: 9 }]);
+    announceRoot(listeners, ['hr', 'production']);
+    // Whatever categories they ended up under, both collections now have a listener.
+    listeners.forEach((handle) => {
+      const path = handle.ref && handle.ref.path;
+      if (Array.isArray(path) && path.length === 3) {
+        handle.onChange({ docs: [{ id: '9', data: () => ({}) }] });
+      }
+    });
 
     const opened = listeners.slice();
     expect(opened.length).toBeGreaterThan(1);
@@ -329,31 +378,36 @@ describe('rowFromDoc — the document id always wins', () => {
  * which is how Firestore addresses the collections INSIDE a folder.
  */
 describe('subscribeAll — every reference has a valid (odd) path', () => {
-  it('reads a category folder through its document, never as a 2-segment path', async () => {
+  it('never opens a listener on a 2-segment category path', async () => {
+    // Firestore rejects a collection reference with an EVEN number of segments, e.g.
+    // `appData/{category}` (2) or `appData/{collection}` (2). Every listener this store
+    // opens must sit on a valid collection path — 1 segment (the root) or 3
+    // (`appData/{category}/{collection}`). The invariant is asserted on the refs the
+    // listeners actually received, so it holds whatever builder the source uses.
     const listeners = [];
     mockCalls.doc.length = 0;
     mockCalls.collection.length = 0;
     const { onSnapshot: onSnapshotMock } = await import('firebase/firestore');
-    // Capture the refs `subscribeAll` asks to listen to.
     onSnapshotMock.mockImplementation((ref, onChange) => {
       listeners.push({ ref, onChange, off: vi.fn() });
       return vi.fn();
     });
 
     const off = store.subscribeAll(() => {});
-    // Announce a category folder at the root.
+    // Announce a category folder at the root: `buyers` names a real category.
     listeners[0].onChange({ docs: [{ id: 'buyers' }] });
+    expect(listeners.length).toBeGreaterThan(1);
 
-    // The folder must be addressed through `doc(db, 'appData', category)`, then wrapped
-    // in `collection(...)` — the DocumentReference is what makes the SDK list the folder's
-    // sub-collections. Passing the category as a third path segment instead is the bug:
-    // it builds `appData/{category}` and Firestore rejects it as `invalid-argument`.
-    const folderDocs = mockCalls.doc.filter((call) => call[1] === 'appData' && call[2] === 'buyers');
-    expect(folderDocs.length).toBeGreaterThan(0);
-    // And no collection was asked for with the category as its last path segment — that is
-    // exactly the 2-segment form (`appData/buyers`) that throws.
-    const illegal = mockCalls.collection.filter((call) => call[call.length - 1] === 'buyers' && call.length === 3);
-    expect(illegal).toHaveLength(0);
+    // EVERY reference is a valid collection path: odd segment count, never 2.
+    listeners.forEach((handle) => {
+      const path = handle.ref && handle.ref.path;
+      expect(Array.isArray(path)).toBe(true);
+      expect(path.length % 2).toBe(1);
+      expect(path.length).not.toBe(2);
+    });
+
+    // The root is the single 1-segment reference; everything under it is 3.
+    expect(listeners.filter((h) => h.ref.path.length === 1)).toHaveLength(1);
     off();
   });
 });

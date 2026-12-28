@@ -7,16 +7,19 @@ import SearchableSelect from '../components/SearchableSelect';
 import {
   COLLECTIONS,
   parseOperations,
+  findHeaderRow,
   totalSmvOf,
   buildProcessSheet,
   operationsForStyle,
   latestSheetForStyle,
   selectableOrders,
+  styleSelectorOptions,
   orderLabel,
   withRecomputedTotals,
   detectLineOutputProcess,
 } from '../config/orderWorkflow';
-import CapacityPanel from '../components/CapacityPanel';
+
+import { printTargetSummary, DEFAULT_WORKING_DAYS as WORKING_DAYS } from '../utils/targetSummaryPrint';
 import LineBalancingSection from '../components/LineBalancingSection';
 import ProcessSheetModals from '../components/ProcessSheetModals';
 import {
@@ -62,13 +65,69 @@ import { firstInvalid, PROCESS_SHEET_RULES } from '../config/sequentialValidatio
 // been uploaded. Nothing is written back to storage — a per-device copy of business data
 // is exactly what this app must not have.
 
-// A previous build seeded the open sheet from that storage key. Screens that still pass a
-// remembered style (from a link or a style picker) fall through to the same lookup below,
-// so the behaviour they relied on is kept without any per-device copy of the data.
+// WHICH SHEET THIS SCREEN HAS OPEN.
+//
+// The selected sheet is remembered in THIS browser's localStorage so a refresh does not
+// blank the module. That is a UI preference — which of the already-saved sheets is on
+// screen — not a copy of business data: the sheet itself, its operations and its figures
+// always come from the live collection. Deleting the sheet, uploading a new one, or
+// pressing Clear removes the pointer and the screen returns to its resting state.
+const OPEN_SHEET_KEY = 'process-sheet-open-id';
+
+/** Reads the remembered sheet id. A storage refusal must never break the page. */
+function readOpenSheetId() {
+  try {
+    return window.localStorage.getItem(OPEN_SHEET_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+/** Remembers the open sheet id; `''` clears it. */
+function writeOpenSheetId(id) {
+  try {
+    if (id === '' || id === null || id === undefined) window.localStorage.removeItem(OPEN_SHEET_KEY);
+    else window.localStorage.setItem(OPEN_SHEET_KEY, String(id));
+  } catch {
+    // Private mode / disabled storage: the page still works, it just starts at the newest
+    // sheet after a refresh instead of the last one opened.
+  }
+}
+
 const EMPTY_GENERATOR_STATE = Object.freeze({ activeSheetId: '', style: '', totalSmv: undefined, manpower: undefined, workingHours: undefined, efficiency: undefined });
 
+/**
+ * WHAT THE LINE-BALANCING SECTION SHOULD TREAT AS SAVED, given the sheet on screen.
+ *
+ * Extracted from the component so the rule can be tested on its own — it is the rule
+ * that the SAVE / EDIT toggle hangs off, and it is the one that used to fail after a
+ * refresh.
+ *
+ * A sheet that carries `lineBalancingSavedAt` has had its plan written, so it returns
+ * the stamp and the figures that were saved. A sheet with no plan (nothing selected, or
+ * an uploaded sheet that was never balanced) returns empty state, which leaves the
+ * inputs editable and the Save button live. Deliberately NOT keyed on the stamp alone:
+ * a saved sheet with a missing stamp still counts as saved, because showing "Not saved
+ * yet" for a plan that IS in the database is the worse of the two errors.
+ */
+export function savedPlanForSheet(sheet) {
+  if (!sheet?.id) return { savedAt: '', savedPlan: null };
+  return {
+    savedAt: sheet.lineBalancingSavedAt || '',
+    savedPlan: {
+      style: sheet.style || '',
+      totalSmv: Number(sheet.totalSmv) || 0,
+      manpower: Number(sheet.manpower) || 0,
+      workingHours: Number(sheet.workingHours) || 10,
+      efficiency: Number(sheet.efficiency) || 100,
+      operationCount: (sheet.operations || []).filter((operation) => String(operation?.operation || '').trim()).length,
+      sheetId: sheet.id,
+    },
+  };
+}
+
 export default function ProcessUploadPage({ category, item }) {
-  const { getData, setRaw, updateEntry, deleteEntry } = useData();
+  const { getData, setRaw, updateEntry, deleteEntry, ready } = useData();
   // Role-based UI triggers, read from the ERP permission matrix. A View-Only
   // general user holds no write action on Order Management, so the
   // "+ Upload Style Process" button and the uploader form are not rendered at
@@ -95,14 +154,28 @@ export default function ProcessUploadPage({ category, item }) {
   const orders = getData(COLLECTIONS.ORDERS);
   const sheets = getData(COLLECTIONS.PROCESS_SHEETS);
   const capacityRecords = getData(CAPACITY_COLLECTION);
-  // No device-local restore: the newest sheet from the live collection is the starting
-  // point, and choosing a style or opening a sheet updates the state from there.
-  const [restoredGeneratorState] = useState(EMPTY_GENERATOR_STATE);
+  // No device-local copy of the DATA: the sheet itself is read from the live collection.
+  // Only the pointer to which sheet was open is remembered, so a refresh re-opens the
+  // sheet the supervisor was looking at rather than jumping to the newest one.
+  const [restoredGeneratorState] = useState(() => {
+    const id = readOpenSheetId();
+    return id ? { ...EMPTY_GENERATOR_STATE, activeSheetId: id } : EMPTY_GENERATOR_STATE;
+  });
   const restoredSheet = sheets.find((sheet) => String(sheet.id) === String(restoredGeneratorState.activeSheetId))
     || latestSheetForStyle(sheets, { style: restoredGeneratorState.style });
+  // A remembered sheet that no longer exists (deleted on another device) drops the
+  // pointer, so the screen falls through to the newest sheet instead of remembering a
+  // dead reference. Read-only and idempotent, so it is safe on every render.
+  useEffect(() => {
+    const remembered = restoredGeneratorState.activeSheetId;
+    if (!remembered || !ready) return;
+    if (sheets.some((sheet) => String(sheet.id) === String(remembered))) return;
+    writeOpenSheetId('');
+  }, [restoredGeneratorState.activeSheetId, sheets, ready]);
 
   const fileRef = useRef(null);
   const [style, setStyle] = useState(restoredGeneratorState.style || restoredSheet?.style || '');
+  const [selectedOrderId, setSelectedOrderId] = useState('');
   const [fileName, setFileName] = useState('');
   const [fileKind, setFileKind] = useState('');
   const [parsed, setParsed] = useState([]);
@@ -169,11 +242,44 @@ export default function ProcessUploadPage({ category, item }) {
   const [activeSheet, setActiveSheet] = useState(null);
   const [selectedUploadedSheet, setSelectedUploadedSheet] = useState(restoredSheet || null);
   const [sheetMode, setSheetMode] = useState('');
+  // True while the line-balancing plan is being written, so its Save button cannot be
+  // pressed twice and the label can say so.
+  const [savingPlan, setSavingPlan] = useState(false);
+  // True while the MASTER save (the removed Capacity panel's "Save targets for this
+  // style") is running. No button drives it any more, but it is still reported to the
+  // line-balancing section so any in-flight write keeps its own Save held down.
+  const [savingMaster] = useState(false);
+  // When this style's plan was last written, and WHAT was written. Cleared whenever the
+  // style changes, so a status shown for one style is never mistaken for another's. The
+  // figures are kept because "saved" and "saved, then edited" look identical from a
+  // timestamp alone — and telling them apart is what stops a redundant save.
+  // SEEDED FROM THE RESTORED SHEET, not left empty: after a refresh this page re-opens
+  // the remembered sheet, and if its plan was already saved the section must come up
+  // LOCKED with Edit rather than "Not saved yet" with a live Save.
+  const [savedPlanAt, setSavedPlanAt] = useState(() => savedPlanForSheet(restoredSheet).savedAt);
+  const [savedPlan, setSavedPlan] = useState(() => savedPlanForSheet(restoredSheet).savedPlan);
+
+  /** Records a completed write, so the section can show "saved" or "unsaved changes". */
+  function markPlanSaved(plan, planStyle) {
+    setSavedPlanAt(new Date().toISOString());
+    setSavedPlan({
+      style: planStyle,
+      totalSmv: Number(plan.totalSmv) || 0,
+      manpower: Number(plan.manpower) || 0,
+      workingHours: Number(plan.workingHours) || 10,
+      efficiency: Number(plan.efficiency) || 100,
+      operationCount: (plan.operations || []).filter((operation) => String(operation?.operation || '').trim()).length,
+      sheetId: selectedProcessSheet?.id || '',
+    });
+  }
+
+
 
 
 
   function selectUploadedSheet(sheet) {
     if (!sheet) return;
+    writeOpenSheetId(sheet.id);
     selectStyle(sheet.style || sheet.order_no || '');
     setSelectedUploadedSheet(sheet);
     setTotalGarmentSmv(sheet.totalSmv ?? '');
@@ -192,6 +298,47 @@ export default function ProcessUploadPage({ category, item }) {
     setNotice('');
   }
 
+  /**
+   * Opens the sheet behind an Order / Style chosen in the line-balancing search box.
+   *
+   * The term is a style code or order number, in either case, so the lookup tries the
+   * newest sheet for that style first and then any sheet whose order number matches. When
+   * there is no sheet yet the style is still selected, so the meter opens on its saved
+   * capacity rather than doing nothing.
+   */
+  function selectOrderByValue(value) {
+    const term = String(value || '').trim();
+    if (!term) return;
+    const option = lineBalancingSearchOptions.find((item) => item.value === term);
+    if (option?.order) {
+      const selected = option.order;
+      const sheet = latestSheetForStyle(sheets, {
+        style: selected.style || selected.styleNo,
+        order_no: selected.order_no || selected.orderNo,
+      });
+      selectStyle(option.value);
+      if (sheet) {
+        selectUploadedSheet(sheet);
+        setNotice(`Showing line balancing for ${selected.style || selected.styleNo}${selected.order_no ? ` · ${selected.order_no}` : ''}.`);
+        return;
+      }
+      setNotice(`No process sheet uploaded for ${selected.style || selected.styleNo} yet. Its line balancing will appear once a sheet is saved.`);
+      return;
+    }
+    const sheet = latestSheetForStyle(sheets, { style: term })
+      || sheets.find((row) => String(row.order_no || '').toLowerCase() === term.toLowerCase());
+    if (sheet) {
+      selectStyle(sheet.style || sheet.order_no || term);
+      selectUploadedSheet(sheet);
+      setNotice(`Showing line balancing for ${sheet.style || term}${sheet.order_no ? ` · ${sheet.order_no}` : ''}.`);
+      return;
+    }
+    // No sheet uploaded for that style yet — still open the style, so its capacity (if any)
+    // and the section's inputs are about the right style when the sheet arrives.
+    selectStyle(term);
+    setNotice(`No process sheet uploaded for ${term} yet. Its line balancing will appear once a sheet is saved.`);
+  }
+
   function closeSheet() {
     setActiveSheet(null);
     setSheetMode('');
@@ -208,6 +355,7 @@ export default function ProcessUploadPage({ category, item }) {
     const clean = withRecomputedTotals(updated);
     updateEntry(COLLECTIONS.PROCESS_SHEETS, clean.id, clean);
     if (String(selectedUploadedSheet?.id) === String(clean.id)) {
+      writeOpenSheetId(clean.id);
       setSelectedUploadedSheet(clean);
       setStyle(clean.style);
       setTotalGarmentSmv(clean.totalSmv);
@@ -232,6 +380,7 @@ export default function ProcessUploadPage({ category, item }) {
   function deleteSheet(sheet) {
     deleteEntry(COLLECTIONS.PROCESS_SHEETS, sheet.id);
     if (String(selectedUploadedSheet?.id) === String(sheet.id)) {
+      writeOpenSheetId('');
       setSelectedUploadedSheet(null);
       setStyle('');
       setTotalGarmentSmv('');
@@ -242,18 +391,23 @@ export default function ProcessUploadPage({ category, item }) {
   }
 
   const orderOptions = useMemo(
-    () => selectableOrders(orders).map((o) => ({
-      value: o.style || o.order_no,
-      label: orderLabel(o),
-      hint: [o.buyer, o.qty ? `${o.qty} pcs` : ''].filter(Boolean).join(' · '),
-    })),
+    () => styleSelectorOptions(selectableOrders(orders)),
     [orders],
   );
 
   const selectedOrder = useMemo(
-    () => orders.find((o) => String(o.style || '') === String(style)) || null,
-    [orders, style],
+    () => orders.find((o) => String(o.id || o.orderId || '') === String(selectedOrderId))
+      || orders.find((o) => String(o.style || o.styleNo || '') === String(style))
+      || null,
+    [orders, style, selectedOrderId],
   );
+  const selectedOrderOption = orderOptions.find((option) => (
+    String(option.order?.id || option.order?.orderId || '') === String(selectedOrderId)
+    && Boolean(selectedOrderId)
+  )) || orderOptions.find((option) => (
+    String(option.order?.style || option.order?.styleNo || '') === String(style)
+    && String(option.order?.order_no || option.order?.orderNo || '') === String(selectedOrder?.order_no || selectedOrder?.orderNo || '')
+  ));
 
   // What the process dropdown on Daily Production will offer for this style.
   const existing = useMemo(
@@ -273,6 +427,40 @@ export default function ProcessUploadPage({ category, item }) {
       : latestSheetForStyle(sheets, { style, order_no: selectedOrder?.order_no }),
     [selectedUploadedSheet, sheets, style, selectedOrder],
   );
+
+
+  /**
+   * What the line-balancing search box offers.
+   *
+   * Built from the ORDERS first (so a style that has not been uploaded yet is still
+   * reachable), then topped up with any saved sheet whose style is not in the order list —
+   * a sheet uploaded before its order was registered must still be findable by its own
+   * style code, which is the code written on the sheet in the supervisor's hand.
+   */
+  const lineBalancingSearchOptions = useMemo(() => {
+    const seen = new Set();
+    const options = [];
+    orderOptions.forEach((option) => {
+      const key = String(option.value || '').toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      options.push(option);
+    });
+    sheets.forEach((sheet) => {
+      const value = String(sheet.style || sheet.order_no || '').trim();
+      const key = value.toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      options.push({
+        value,
+        label: sheet.order_no ? `${value} · ${sheet.order_no}` : value,
+        hint: (sheet.operations || []).length
+          ? `${(sheet.operations || []).length} operations · SMV ${sheet.totalSmv ?? '—'}`
+          : 'Process sheet saved',
+      });
+    });
+    return options;
+  }, [orderOptions, sheets]);
 
   const totalSmv = useMemo(() => totalSmvOf(parsed), [parsed]);
 
@@ -309,6 +497,30 @@ export default function ProcessUploadPage({ category, item }) {
 
   /** The total the SAVED rows add up to — the garment total once distributed. */
   const distributedTotalSmv = useMemo(() => totalSmvOf(rows), [rows]);
+
+  /**
+   * The manpower / hours / efficiency the line is actually planned on RIGHT NOW.
+   *
+   * The section and the Capacity panel are one module and are expected to plan the same
+   * line, so whichever of them the user last touched is the figure in force. The section
+   * is the only place that knows what was typed into it, so it reports its own inputs up
+   * on every change; the panel and the review grid report theirs the same way.
+   *
+   * Without this the master save wrote the panel's stale `capacityInput` while the screen
+   * showed the section's figures — the saved plan and the plan on screen would disagree,
+   * which is the one failure this module exists to prevent.
+   */
+  function setLinePlan(next) {
+    const merged = {
+      manpower: next.manpower !== undefined ? next.manpower : capacityInput.manpower,
+      workingHours: next.workingHours !== undefined ? next.workingHours : capacityInput.workingHours,
+      efficiency: next.efficiency !== undefined ? next.efficiency : capacityInput.efficiency,
+    };
+    setCapacityInput((previous) => ({ ...previous, ...merged }));
+    // The saved stamp is KEPT: it is still true that this style was saved at that time, and
+    // the section now reports "unsaved changes" against it. Clearing it here would turn a
+    // small edit into "never saved", which loses the useful history.
+  }
   const previewPageCount = Math.max(1, Math.ceil(rows.length / previewPageSize));
   const previewRows = rows.slice(previewPage * previewPageSize, (previewPage + 1) * previewPageSize);
 
@@ -342,6 +554,26 @@ export default function ProcessUploadPage({ category, item }) {
   }
 
   /**
+   * The floor's paper copy: hourly, daily and monthly targets, one line per operation.
+   *
+   * Printed from the SAME rows and the same engine as the preview beside it, so the
+   * sheet and the screen can never disagree. The style, buyer and order come from the
+   * selected order when there is one, so the printed page identifies itself.
+   */
+  function printSummary() {
+    printTargetSummary({
+      style: selectedOrder?.style || '',
+      buyer: selectedOrder?.buyer || '',
+      orderNo: selectedOrder?.order_no || selectedOrder?.orderNo || '',
+      date: new Date().toISOString().slice(0, 10),
+      fileName,
+      bufferPct: targetBuffer,
+      workingDays: WORKING_DAYS,
+      rows,
+    });
+  }
+
+  /**
    * The operations the capacity panel should price.
    *
    * The rows being edited if there are any — so the panel reacts as operations
@@ -367,6 +599,54 @@ export default function ProcessUploadPage({ category, item }) {
   );
 
   /**
+   * Whether the plan on screen differs from the plan that was last written.
+   *
+   * Computed ONCE here and read by both the Capacity panel and the line-balancing section,
+   * so the module can never show "saved" in one place and "not saved" in another — the
+   * exact contradiction that made the earlier status unreliable.
+   *
+   * `undefined` (not `false`) when nothing has been written this session: "never saved" is
+   * a different state from "saved, then edited", and the panel words them differently.
+   */
+  const linePlanIsDirty = useMemo(() => {
+    if (!savedPlan) return savedPlanAt ? false : undefined;
+    const same = (a, b) => String(a ?? '') === String(b ?? '');
+    return !(
+      same(savedPlan.manpower, capacityInput.manpower)
+      && same(savedPlan.workingHours, capacityInput.workingHours ?? 10)
+      && same(savedPlan.efficiency, capacityInput.efficiency ?? 100)
+    );
+  }, [savedPlan, savedPlanAt, capacityInput]);
+
+  /**
+   * THE SAVED STATE COMES FROM THE SHEET, SO IT SURVIVES A REFRESH.
+   *
+   * `persistLineBalancing` writes the plan onto the process sheet and stamps it with
+   * `lineBalancingSavedAt`. Reading that stamp back off the sheet ON SCREEN is what makes
+   * a saved plan re-open LOCKED after a refresh: the page restores the remembered sheet
+   * on load, the stamp is already on the record, so the inputs start read-only and the
+   * button reads Edit instead of Save.
+   *
+   * Keyed on the SHEET'S OWN ID, not on the stamp. A stamp that is missing for any reason
+   * (a record written before the field existed, a trimmed payload) must still restore a
+   * saved plan — the sheet is saved if it is a saved sheet with a plan on it. Reading
+   * only the stamp left the section showing "Not saved yet" with a live Save button on
+   * every reload, which is the bug this fixes.
+   */
+  const liveSaved = useMemo(() => savedPlanForSheet(selectedProcessSheet), [selectedProcessSheet]);
+  useEffect(() => {
+    if (!selectedProcessSheet?.id) {
+      // No sheet on screen: there is no saved plan to report.
+      setSavedPlanAt('');
+      setSavedPlan(null);
+      return;
+    }
+    setSavedPlanAt(liveSaved.savedAt);
+    setSavedPlan(liveSaved.savedPlan);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedProcessSheet?.id, liveSaved.savedAt]);
+
+  /**
    * Loads the saved settings into the inputs when a style is chosen.
    *
    * Called from the style picker's onChange rather than an effect, so the fields
@@ -374,17 +654,31 @@ export default function ProcessUploadPage({ category, item }) {
    * defaults and then correcting themselves.
    */
   function selectStyle(nextStyle) {
-    const sameActiveStyle = String(selectedUploadedSheet?.style || '') === String(nextStyle);
+    const selected = orderOptions.find((option) => option.value === nextStyle);
+    const selectedRecord = selected?.order || null;
+    const nextStyleCode = selectedRecord?.style || selectedRecord?.styleNo || nextStyle;
+    const nextOrderId = selectedRecord?.id || selectedRecord?.orderId || '';
+    const sameActiveStyle = String(selectedUploadedSheet?.style || '') === String(nextStyleCode)
+      && String(selectedOrderId || '') === String(nextOrderId || '');
     if (!sameActiveStyle) setSelectedUploadedSheet(null);
+    // A status that belongs to the previous style must not travel with the selection.
+    if (!sameActiveStyle) {
+      setSavedPlanAt('');
+      setSavedPlan(null);
+    }
     setRequiredMissing((missing) => missing.filter((field) => field !== 'style'));
     setValidationMessage('');
-    setStyle(nextStyle);
-    const saved = capacityForStyle(capacityRecords, { style: nextStyle });
+    setStyle(nextStyleCode);
+    setSelectedOrderId(String(nextOrderId));
+    const saved = capacityForStyle(capacityRecords, { style: nextStyleCode });
     // An UNSAVED style starts blank, so the sequential check on "Save targets for
     // this style" has a real empty box to prompt for rather than a pre-filled
     // default that would silently pass. A style that already has saved figures
     // shows those instead.
-    const savedSheet = latestSheetForStyle(sheets, { style: nextStyle });
+    const savedSheet = latestSheetForStyle(sheets, {
+      style: nextStyleCode,
+      order_no: selectedRecord?.order_no || selectedRecord?.orderNo,
+    });
     const styleSettings = {
       manpower: savedSheet?.manpower ?? saved?.manpower ?? '',
       workingHours: savedSheet?.workingHours ?? saved?.workingHours ?? 10,
@@ -410,50 +704,7 @@ export default function ProcessUploadPage({ category, item }) {
     setOutputProcess(sheet?.outputProcess || sheet?.lineOutputProcess || '');
   }
 
-  /**
-   * Saves the capacity the panel is showing, against the chosen style.
-   *
-   * This is the write Daily Production reads. It is an explicit action because the
-   * saved figures are what operators are measured against — they must not drift
-   * every time the manpower box is nudged while planning.
-   */
-  function saveCapacity({ settings, capacity }) {
-    // The capacity is saved AGAINST a style, so a missing style is the first thing
-    // the sequence checks — flagged on the Style / Order field, not a banner.
-    if (!style) {
-      flagField('style', 'Please select Style/Order');
-      return;
-    }
-    // The percentage buffer typed in the review grid is the authoritative figure
-    // for this save; the panel's own field is the fallback when the grid is closed.
-    const buffer = Number(targetBuffer) > 0
-      ? Number(targetBuffer)
-      : (Number(settings?.targetBuffer) > 0 ? Number(settings.targetBuffer) : 0);
-    const mergedSettings = { ...settings, targetBuffer: buffer };
-    const record = buildCapacityRecord({
-      style,
-      order_no: selectedOrder?.order_no || '',
-      settings: mergedSettings,
-      // Re-price with the merged settings so the saved per-process and body targets
-      // reflect the buffer, rather than the pre-buffer figures the panel passed up.
-      capacity: calculateCapacity(capacityOperations, mergedSettings),
-    });
-    const others = capacityRecords.filter((r) => String(r.style || '') !== String(style));
-    setRaw(CAPACITY_COLLECTION, [...others, record]);
-    setCapacityInput(mergedSettings);
-    setActiveError(null);
-    if (selectedUploadedSheet) {
-      const updatedSheet = { ...selectedUploadedSheet, manpower: record.manpower, workingHours: record.workingHours, efficiency: record.efficiency };
-      setSelectedUploadedSheet(updatedSheet);
-      updateEntry(COLLECTIONS.PROCESS_SHEETS, updatedSheet.id, updatedSheet);
-    }
-    setNotice(
-      `Targets saved for ${style}: ${record.lineDailyTarget} pcs/day at ${record.efficiency}% efficiency `
-      + `with ${record.manpower} operators`
-      + `${buffer > 0 ? `, plus a ${buffer}% buffer (body target ${record.bodyTarget} pcs)` : ''}. `
-      + 'Daily Production will use these.',
-    );
-  }
+
 
   function reset() {
     setParsed([]);
@@ -511,9 +762,11 @@ export default function ProcessUploadPage({ category, item }) {
     setFileKind(ext);
 
     if (ext === 'pdf') {
-      // Stored, not parsed. Said plainly, with the manual grid offered instead.
+      // Stored, not parsed: reading text out of a PDF needs a text-extraction library
+      // this app does not ship, and guessing at its table layout would be worse than
+      // saying so. The PDF is kept as a reference and the grid below takes the rows.
       setParsed([]);
-      setNotice('PDF attached. This app cannot read operations out of a PDF, so add the operation rows below and save them against the style.');
+      setNotice('PDF attached and kept as a reference. This app cannot read operation rows out of a PDF, so add the operations in the grid below and save them against the style.');
       return;
     }
 
@@ -521,15 +774,26 @@ export default function ProcessUploadPage({ category, item }) {
     reader.onload = (ev) => {
       try {
         const wb = XLSX.read(ev.target.result, { type: 'array' });
-        const sheet = wb.Sheets[wb.SheetNames[0]];
-        if (!sheet) throw new Error('The workbook has no sheets.');
-        const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false });
+        // A workbook may carry several sheets; the first non-empty one is the process
+        // sheet. An empty leading sheet (a cover page, a stray blank tab) must not fail
+        // the upload, so the grid is taken from the first sheet that actually has rows.
+        const grid = wb.SheetNames
+          .map((name) => XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, blankrows: false }))
+          .find((rows) => rows.some((row) => (row || []).some((cell) => String(cell ?? '').trim() !== '')));
+        if (!grid || grid.length === 0) {
+          throw new Error('This workbook is empty. Add the operation rows below and save them against the style.');
+        }
         const rows = parseOperations(grid);
         // Detected from the sheet as a whole, so one heavy operation in an
         // otherwise minute-based sheet is not mistaken for a change of unit.
         setSmvUnit(detectSmvUnit(rows));
         setParsed(rows);
         setPreviewPage(0);
+        // Say so when the operation column was found for the user rather than named
+        // in the sheet, so nobody wonders which column became the operation name.
+        if (findHeaderRow(grid)?.inferred) {
+          setNotice(`This sheet has no column labelled "Operation", so "${rows[0]?.operation || 'the first text column'}" was read from the first text column as the operation names. Check the rows below and correct any that are wrong.`);
+        }
         // OPTION A: a sheet that carries a "Line Output" column designates the
         // operation itself, so it is announced here and rides on the sheet when
         // saved — no in-app selection needed. A sheet without the column says
@@ -701,6 +965,9 @@ export default function ProcessUploadPage({ category, item }) {
     setRaw(COLLECTIONS.PROCESS_SHEETS, [...sheets, record]);
     setSelectedUploadedSheet(null);
     setStyle(record.style);
+    // The saved sheet is now the one on screen — and must still be on screen after a
+    // refresh — so the pointer is written here, not only when a row is clicked.
+    writeOpenSheetId(record.id);
     const savedLineSettings = { manpower: record.manpower, workingHours: record.workingHours || 10, efficiency: record.efficiency || 100 };
     setCapacityInput((previous) => ({ ...previous, ...savedLineSettings }));
     setSelectedUploadedSheet(record);
@@ -745,6 +1012,158 @@ export default function ProcessUploadPage({ category, item }) {
     setNotice('');
   }
 
+  /**
+   * Writes a line-balancing plan to the database against an Order / Style.
+   *
+   * THE ONE WRITE PATH. Both save buttons go through here, so the master
+   * "Save targets for this style" and the section's own "Save Line Balancing" cannot
+   * produce different records for the same plan:
+   *
+   *   process-capacity       one record per style — the daily / hourly targets, total SMV
+   *                          and the per-process SMV distribution every screen reads
+   *   process-breakdown      the sheet itself — manpower, hours, efficiency and the
+   *                          per-operation SMV distribution stamped onto each row
+   *
+   * An existing sheet is UPDATED IN PLACE by its id, so saving twice never adds a second
+   * row to Uploaded Sheets; a style with no sheet yet gets one, so the save always lands
+   * somewhere a supervisor can find it again.
+   *
+   * Returns `{ ok, message }`. `ok:false` means the server refused and nothing should be
+   * reported as saved.
+   */
+  async function persistLineBalancing(plan, { planStyle, operations, settings } = {}) {
+    const planManpower = Number(settings?.manpower) || 0;
+    const planHours = Number(settings?.workingHours) || 10;
+    const planEfficiency = Number(settings?.efficiency) || 100;
+
+    if (!canEditSheet) {
+      return { ok: false, message: 'Your account is not allowed to save this plan. Ask an administrator for access.' };
+    }
+    if (!planStyle) {
+      return { ok: false, message: 'Select a style or process sheet before saving the line balancing.' };
+    }
+    if (planManpower <= 0) {
+      return { ok: false, message: 'Enter the manpower for this line before saving.' };
+    }
+    if (!(Number(plan?.totalSmv) > 0)) {
+      return { ok: false, message: 'This plan has no total SMV, so there is nothing to save yet.' };
+    }
+
+    const rows = (operations || []).map((operation) => ({
+      operation: String(operation.operation || '').trim(),
+      machine: String(operation.machine || '').trim(),
+      section: String(operation.section || '').trim(),
+      smv: Number(operation.smv ?? operation.autoSmv) || 0,
+    })).filter((operation) => operation.operation);
+
+    // 1. The capacity record — what every screen reads for a target. The per-process
+    //    SMV distribution rides on it, so the split is saved with the targets.
+    const capacityRecord = buildCapacityRecord({
+      style: planStyle,
+      order_no: selectedOrder?.order_no || selectedUploadedSheet?.order_no || '',
+      settings,
+      capacity: calculateCapacity(rows.length > 0 ? rows : capacityOperations, settings),
+    });
+    const capacityWrite = await setRaw(CAPACITY_COLLECTION, [
+      ...capacityRecords.filter((r) => String(r.style || '') !== planStyle),
+      capacityRecord,
+    ]);
+    if (capacityWrite && capacityWrite.ok === false) {
+      const error = capacityWrite.error || 'The targets could not be saved to the database. Please try again.';
+      setNotice(error);
+      return { ok: false, message: error };
+    }
+
+    // 2. The sheet itself.
+    const existingSheet = selectedUploadedSheet
+      || latestSheetForStyle(sheets, { style: planStyle, order_no: selectedOrder?.order_no });
+    let savedSheet;
+    if (existingSheet) {
+      savedSheet = withRecomputedTotals({
+        ...existingSheet,
+        manpower: planManpower,
+        workingHours: planHours,
+        efficiency: planEfficiency,
+        // The total SMV of the operations on the sheet — the figure the plan was drawn
+        // from — written back so the row in Uploaded Sheets agrees with this module.
+        totalSmv: Number(plan.totalSmv) || existingSheet.totalSmv,
+        operations: rows.length > 0 ? rows : (existingSheet.operations || []),
+        targetBuffer: Number(targetBuffer) || existingSheet.targetBuffer || 0,
+        lineBalancingSavedAt: new Date().toISOString(),
+      });
+    } else {
+      // Built through `buildProcessSheet`, so the per-operation auto targets are stamped
+      // onto the rows exactly as an uploaded sheet's are.
+      savedSheet = withRecomputedTotals(buildProcessSheet({
+        style: planStyle,
+        order_no: selectedOrder?.order_no || '',
+        fileName: fileName || `Line balancing — ${planStyle}`,
+        operations: rows,
+        smvUnit: 'minutes',
+        totalGarmentSmv: Number(plan.totalSmv) || 0,
+        manpower: planManpower,
+        workingHours: planHours,
+        efficiency: planEfficiency,
+        targetBuffer,
+        lineOutputProcess,
+        outputProcess,
+        inputProcess,
+      }));
+    }
+
+    const sheetWrite = await setRaw(
+      COLLECTIONS.PROCESS_SHEETS,
+      existingSheet
+        ? sheets.map((row) => (String(row.id) === String(savedSheet.id) ? savedSheet : row))
+        : [...sheets, savedSheet],
+    );
+    if (sheetWrite && sheetWrite.ok === false) {
+      const error = sheetWrite.error || 'The line balancing could not be saved to the database. Please try again.';
+      setNotice(error);
+      return { ok: false, message: error };
+    }
+
+    setCapacityInput(settings);
+    setSelectedUploadedSheet(savedSheet);
+    writeOpenSheetId(savedSheet.id);
+    return { ok: true, sheet: savedSheet, capacity: capacityRecord };
+  }
+
+  /**
+   * The section's own Save — one plan, saved on its own.
+   *
+   * Kept working exactly as before: a supervisor who only re-planned the line can save
+   * that without touching the upload journey. It shares `persistLineBalancing` with the
+   * master save, so both write the same records.
+   */
+  async function handleSaveLineBalancing(plan = {}) {
+    const planStyle = String(selectedUploadedSheet?.style || style || '').trim();
+    setSavingPlan(true);
+    try {
+      const result = await persistLineBalancing(plan, {
+        planStyle,
+        operations: plan.operations,
+        settings: {
+          ...capacityInput,
+          manpower: Number(plan.manpower) || 0,
+          workingHours: Number(plan.workingHours) || 10,
+          efficiency: Number(plan.efficiency) || 100,
+        },
+      });
+      if (!result.ok) return result.message;
+
+      const message = `Line balancing saved for ${planStyle}: daily target ${Number(plan.figures?.dailyTarget || 0).toLocaleString()} pcs, `
+        + `hourly ${Number(plan.figures?.hourlyTarget || 0).toLocaleString()} pcs, `
+        + `monthly ${Number(plan.figures?.monthlyTarget || 0).toLocaleString()} pcs with ${Number(plan.manpower) || 0} operators. `
+        + 'It is listed under Uploaded Sheets and Daily Production will use these figures.';
+      markPlanSaved(plan, planStyle);
+      setNotice(message);
+      return message;
+    } finally {
+      setSavingPlan(false);
+    }
+  }
+
   return (
     <div className="module">
       <div className="module-header">
@@ -778,13 +1197,13 @@ export default function ProcessUploadPage({ category, item }) {
               className={`form-field pu-field${activeError?.name === 'style' || requiredMissing.includes('style') ? ' has-error' : ''}`}
               id="pu-wrap-style"
             >
-              <span>Style / Order <em className="req-star">*</em></span>
+              <span>Style No <em className="req-star">*</em></span>
               <SearchableSelect
-                value={style}
+                value={selectedOrderOption?.value || style}
                 onChange={selectStyle}
                 className={requiredMissing.includes('style') ? 'pu-required-invalid' : ''}
                 options={orderOptions}
-                placeholder="Search style or order no…"
+                placeholder="Select style..."
                 emptyMessage="No orders yet — register one in Order Input first"
                 ariaLabel="Select the style this sheet belongs to"
               />
@@ -884,7 +1303,21 @@ export default function ProcessUploadPage({ category, item }) {
                 </div>
                 <div className="dp-metric">
                   <span className="dp-metric-label">Monthly Target</span>
-                  <span className="dp-metric-value">{capacity.line.dailyTarget * 26} pcs/month</span>
+                  <span className="dp-metric-value">{capacity.line.dailyTarget * WORKING_DAYS} pcs/month</span>
+                </div>
+                {/* The paper version a supervisor takes to the floor. Beside the three
+                    figures it reproduces, so the button is found where the numbers are. */}
+                <div className="dp-metric">
+                  <span className="dp-metric-label">Printable Summary</span>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={rows.filter((r) => String(r.operation || '').trim()).length === 0}
+                    onClick={printSummary}
+                    title="Print the hourly, daily and monthly targets on one sheet"
+                  >
+                    Print Report
+                  </button>
                 </div>
                 <div className="dp-metric">
                   <span className="dp-metric-label">Operations ready</span>
@@ -1091,42 +1524,17 @@ export default function ProcessUploadPage({ category, item }) {
         </div>
       )}
 
-      {/* ---- 2. Capacity & target calculation ----
-          Sits directly under the sheet, because the targets are derived FROM it.
-          It prices whatever operations are currently in view: the rows being
-          edited if there are any, otherwise the sheet already saved for the
-          chosen style — so opening a style shows its targets without re-uploading. */}
-      <div className="dp-entry-card">
-        {!style && existing.length === 0 && parsed.length === 0 ? (
-          <p className="hint" style={{ margin: 0 }}>
-            Pick a style above to calculate its capacity, or upload a process sheet to derive it.
-          </p>
-        ) : (
-          <CapacityPanel
-            operations={capacityOperations}
-            settings={{ ...capacityInput, targetBuffer }}
-            // Editing the buffer in the panel updates the same state the review
-            // grid's "Add Percentage (%)" column writes, so the two controls can
-            // never disagree about the percentage in force.
-            onSettingsChange={(next) => {
-              setCapacityInput(next);
-              if (next.targetBuffer !== undefined) setTargetBuffer(next.targetBuffer);
-            }}
-            onSave={saveCapacity}
-            savedAt={savedCapacity?.savedAt}
-            canSave={canEditSheet}
-            readOnly={!canEditSheet}
-          />
-        )}
-      </div>
+      {/* ---- 2. Line balancing & target generator ----
+          THE ONLY capacity / target card on this page.
 
-      {/* ---- 3. Line balancing & target generator ----
-          The planning companion to the panel above: the same sheet's total SMV,
-          read the way a line is balanced from it — how many operators the work
-          divides into and what each one carries. It sits directly under the
-          capacity figures so the two are read together, and it opens on the
-          capacity inputs already in force rather than resetting to its own
-          defaults — otherwise the two would silently plan different lines. */}
+          The separate "Capacity & Target Calculation" panel that used to sit above
+          this one has been removed: it printed the same daily / hourly / monthly
+          targets from the same SMV, manpower, hours and efficiency, so the page
+          showed one plan twice and the two could disagree. This section is the
+          single place the plan is entered, calculated and saved.
+
+          It opens on the capacity inputs already in force rather than resetting to
+          its own defaults, so a saved plan re-opens exactly as it was written. */}
       <LineBalancingSection
         key={selectedProcessSheet?.id || style || 'line-balancing'}
         activeSheetId={selectedProcessSheet?.id || ''}
@@ -1136,6 +1544,33 @@ export default function ProcessUploadPage({ category, item }) {
         smvUnit={selectedProcessSheet?.smvUnit || savedCapacity?.smvUnit}
         defaults={{ ...capacityInput, manpower: capacityInput.manpower, workingHours: capacityInput.workingHours || 10, efficiency: capacityInput.efficiency || 100 }}
         readOnly={!canEditSheet}
+        // What the printed floor sheet identifies itself by. The selected order when there
+        // is one, otherwise the style code alone, so the paper is never anonymous.
+        orderInfo={{
+          style: selectedOrder?.style || style || selectedProcessSheet?.style || '',
+          buyer: selectedOrder?.buyer || '',
+          orderNo: selectedOrder?.order_no || selectedOrder?.orderNo || selectedProcessSheet?.order_no || '',
+        }}
+        workingDays={WORKING_DAYS}
+        bufferPct={targetBuffer}
+        // The database write lives on the page, which already holds the sheet, the order
+        // and the capacity record — the section asks and reports, it does not write
+        // a second, partial copy of the same plan.
+        onSave={handleSaveLineBalancing}
+        canSave={canEditSheet}
+        saving={savingPlan}
+        // The master save writes this plan too, so its buttons are held down while it runs.
+        masterSaving={savingMaster}
+        savedAt={savedPlanAt}
+        savedPlan={savedPlan}
+        unsavedChanges={Boolean(savedPlanAt) ? linePlanIsDirty : undefined}
+        // The Order / Style search at the head of the module. Built from the saved sheets
+        // as well as the orders, so a sheet uploaded for a style with no order record is
+        // still findable by its style code.
+        orderOptions={lineBalancingSearchOptions}
+        onSelectOrder={selectOrderByValue}
+        // The section reports its inputs, so the page always holds the figures on screen.
+        onPlanChange={setLinePlan}
       />
 
       <h3 className="dp-recent-title" style={{ marginTop: 22 }}>Uploaded sheets ({sheets.length})</h3>

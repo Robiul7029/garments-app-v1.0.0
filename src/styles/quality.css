@@ -1,0 +1,1516 @@
+/* =============================================================================
+   ART BUTIQUE GARMENTS ERP — Quality Management module design system.
+
+   Every rule here is namespaced `qm-` and every colour resolves through a
+   custom property declared on `.qm-page`, so:
+
+     - the module can never change a legacy attendance or admin style;
+     - light and dark mode are two variable blocks, not two stylesheets;
+     - ink and surface are chosen together, so a contrast fix is one line.
+
+   The palette is deliberately narrow: white / soft grey surfaces, a premium navy
+   and an indigo accent, and the three semantic tones (good / warning / danger)
+   used ONLY for data whose meaning depends on it.
+   ============================================================================= */
+
+.qm-page {
+  /* ---- Light mode (default) ---- */
+  --qm-bg: #f6f7fb;
+  --qm-surface: #ffffff;
+  --qm-surface-2: #f8fafc;
+  --qm-surface-3: #eef2f7;
+  --qm-border: #e3e8ef;
+  --qm-border-strong: #cbd5e1;
+  --qm-text: #0f172a;
+  --qm-text-2: #334155;
+  --qm-muted: #64748b;
+  --qm-faint: #94a3b8;
+  --qm-navy: #14213d;
+  --qm-navy-2: #1e2a4a;
+  --qm-indigo: #4f46e5;
+  --qm-indigo-soft: #eef2ff;
+  --qm-accent: #6366f1;
+  --qm-good: #059669;
+  --qm-good-soft: #ecfdf5;
+  --qm-warning: #d97706;
+  --qm-warning-soft: #fffbeb;
+  --qm-danger: #dc2626;
+  --qm-danger-soft: #fef2f2;
+  --qm-info: #2563eb;
+  --qm-info-soft: #eff6ff;
+  --qm-chart-navy: #1e2a4a;
+  --qm-chart-indigo: #6366f1;
+  --qm-chart-accent: #0ea5e9;
+  --qm-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --qm-shadow: 0 1px 3px rgba(15, 23, 42, 0.07), 0 8px 24px -12px rgba(15, 23, 42, 0.12);
+  --qm-shadow-lg: 0 24px 64px -24px rgba(15, 23, 42, 0.35);
+  --qm-radius: 14px;
+  --qm-radius-sm: 9px;
+  --qm-radius-pill: 999px;
+
+  background: var(--qm-bg);
+  color: var(--qm-text);
+  min-height: 100%;
+  padding: 22px 24px 64px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  border-radius: 0;
+}
+
+.qm-page *,
+.qm-page *::before,
+.qm-page *::after { box-sizing: border-box; }
+
+/* ---- Dark mode ----
+   Applied when the app marks a dark theme, or when the reader's system prefers
+   one and the app has not forced light. A data attribute always wins. */
+.qm-page[data-theme="dark"],
+html[data-theme="dark"] .qm-page,
+body[data-theme="dark"] .qm-page,
+.app-shell[data-theme="dark"] .qm-page,
+html.dark .qm-page,
+body.dark-theme .qm-page {
+  --qm-bg: #0b1020;
+  --qm-surface: #121a2c;
+  --qm-surface-2: #172136;
+  --qm-surface-3: #1d2942;
+  --qm-border: #243049;
+  --qm-border-strong: #33415c;
+  --qm-text: #e8eef7;
+  --qm-text-2: #c8d3e2;
+  --qm-muted: #93a3b8;
+  --qm-faint: #6b7c94;
+  --qm-navy: #e8eef7;
+  --qm-navy-2: #0f1729;
+  --qm-indigo: #818cf8;
+  --qm-indigo-soft: rgba(99, 102, 241, 0.16);
+  --qm-accent: #818cf8;
+  --qm-good: #34d399;
+  --qm-good-soft: rgba(16, 185, 129, 0.14);
+  --qm-warning: #fbbf24;
+  --qm-warning-soft: rgba(251, 191, 36, 0.14);
+  --qm-danger: #f87171;
+  --qm-danger-soft: rgba(248, 113, 113, 0.14);
+  --qm-info: #60a5fa;
+  --qm-info-soft: rgba(96, 165, 250, 0.14);
+  --qm-chart-navy: #3b4a70;
+  --qm-chart-indigo: #818cf8;
+  --qm-chart-accent: #38bdf8;
+  --qm-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --qm-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 10px 30px -14px rgba(0, 0, 0, 0.7);
+  --qm-shadow-lg: 0 28px 70px -20px rgba(0, 0, 0, 0.8);
+}
+
+@media (prefers-color-scheme: dark) {
+  .qm-page:not([data-theme="light"]) {
+    --qm-bg: #0b1020;
+    --qm-surface: #121a2c;
+    --qm-surface-2: #172136;
+    --qm-surface-3: #1d2942;
+    --qm-border: #243049;
+    --qm-border-strong: #33415c;
+    --qm-text: #e8eef7;
+    --qm-text-2: #c8d3e2;
+    --qm-muted: #93a3b8;
+    --qm-faint: #6b7c94;
+    --qm-navy: #e8eef7;
+    --qm-navy-2: #0f1729;
+    --qm-indigo: #818cf8;
+    --qm-indigo-soft: rgba(99, 102, 241, 0.16);
+    --qm-accent: #818cf8;
+    --qm-good: #34d399;
+    --qm-good-soft: rgba(16, 185, 129, 0.14);
+    --qm-warning: #fbbf24;
+    --qm-warning-soft: rgba(251, 191, 36, 0.14);
+    --qm-danger: #f87171;
+    --qm-danger-soft: rgba(248, 113, 113, 0.14);
+    --qm-info: #60a5fa;
+    --qm-info-soft: rgba(96, 165, 250, 0.14);
+    --qm-chart-navy: #3b4a70;
+    --qm-chart-indigo: #818cf8;
+    --qm-chart-accent: #38bdf8;
+    --qm-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --qm-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 10px 30px -14px rgba(0, 0, 0, 0.7);
+    --qm-shadow-lg: 0 28px 70px -20px rgba(0, 0, 0, 0.8);
+  }
+}
+
+/* ---- Page head ----
+   The page title and its description are NOT rendered: the drawer already names
+   the screen and the tab bar names the module, so a second heading only pushed
+   the data down the page. The rules below are kept for the small pieces that
+   remain (the role chip and the action buttons) and for any future screen that
+   wants a heading back. */
+.qm-page-head {
+  display: flex; flex-wrap: wrap; gap: 16px;
+  align-items: flex-end; justify-content: space-between;
+  margin-bottom: 18px;
+}
+.qm-breadcrumb {
+  margin: 0 0 4px; font-size: 11px; font-weight: 700;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--qm-faint);
+}
+.qm-page-title { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--qm-text); }
+.qm-page-sub { margin: 6px 0 0; color: var(--qm-muted); font-size: 13px; max-width: 76ch; }
+.qm-page-head-side { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.qm-head-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* ---- Sticky head: the tab bar and the page actions ----
+   Pinned to the top of the scrolling area so the module switch and the "New
+   Inspection" control stay reachable however far down a long table the reader
+   has scrolled. The bar is opaque (not translucent) because a blurred bar over a
+   dense data table makes the figures behind it unreadable. */
+.qm-sticky-head {
+  /* The app scrolls the WINDOW (`.app-shell` is a plain flex column), so the bar
+     sticks to the viewport top — but the ☰ menu bar is pinned there too, so this
+     bar starts BELOW it. `--app-menu-bar-height` is the menu bar's measured height
+     (Sidebar.jsx), so the two never overlap. The brand header above the menu bar
+     scrolls away and needs no offset.
+
+     The stacking order is deliberate and must stay BELOW the sidebar menu
+     (`.menu-dropdown`, z-index 900 in index.css) and below the dialogs (1000):
+     the tab bar is page furniture, the menu is navigation. It used to share 60
+     with the menu, so which one painted on top depended on DOM order and the
+     menu could be covered by the sticky bar. 40 keeps it above the table's own
+     sticky header (5) and the select menus (40) while leaving the menu clear. */
+  position: sticky;
+  top: var(--app-menu-bar-height, 61px);
+  z-index: 40;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 0 10px; margin: -8px 0 10px;
+  background: var(--qm-bg);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+/* A hairline appears only once the bar is actually stuck, so the resting page
+   keeps its clean, borderless look. */
+.qm-sticky-head::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+  background: var(--qm-border); opacity: 0; transition: opacity 0.15s;
+}
+.qm-sticky-head:hover::after,
+.qm-sticky-head:focus-within::after { opacity: 1; }
+
+/* ---- Tabs ----
+   The bar takes the space that is LEFT after the actions, never a fixed 520px:
+   a `flex-basis` that large made the bar claim more than the row had, and the
+   action buttons were pushed off the right edge ("+ New Inspection" was clipped
+   and sat on top of the last tab). `flex: 1 1 0` + `min-width: 0` lets it shrink
+   and scroll its own tabs instead. */
+.qm-tabbar {
+  display: flex; gap: 4px; overflow-x: auto; -webkit-overflow-scrolling: touch;
+  background: var(--qm-surface); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius); padding: 5px; margin-bottom: 0;
+  box-shadow: var(--qm-shadow-sm); scrollbar-width: thin;
+  flex: 1 1 0; min-width: 0;
+  /* A tab that runs past the edge is SCROLLABLE, not broken. The fade on the
+     right edge says so, so a half-visible "Rework" reads as "more to the
+     right" instead of a clipped label. */
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+}
+/* Once the reader has scrolled to the end there is nothing more to reveal, so
+   the fade is removed and the last tab is fully legible. */
+.qm-tabbar.qm-tabbar-end {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+.qm-sticky-head .qm-head-actions { flex: 0 0 auto; margin-left: auto; }
+/* The actions never shrink and never wrap onto the tabs: they are the primary
+   controls of the screen. */
+.qm-sticky-head .qm-head-actions .qm-btn { flex: 0 0 auto; white-space: nowrap; }
+.qm-tab {
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  border: 0; background: transparent; color: var(--qm-muted);
+  padding: 9px 15px; border-radius: var(--qm-radius-sm);
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.qm-tab:hover { background: var(--qm-surface-3); color: var(--qm-text); }
+/* Below ~1100px the six tabs no longer fit at full padding, and the last one was
+   left half-cut. Tightening the padding and the gap lets all six fit down to a
+   tablet; below that the bar scrolls, with the fade marking the overflow. */
+@media (max-width: 1100px) {
+  .qm-tab { padding: 8px 10px; gap: 5px; font-size: 12.5px; }
+  .qm-tabbar { gap: 2px; }
+}
+@media (max-width: 900px) {
+  .qm-tab { padding: 8px 8px; font-size: 12px; }
+  .qm-tab span[aria-hidden="true"] { display: none; }
+}
+.qm-tab-active { background: var(--qm-navy-2); color: #fff; box-shadow: var(--qm-shadow-sm); }
+.qm-tab-active:hover { background: var(--qm-navy-2); color: #fff; }
+.qm-tab:focus-visible { outline: 2px solid var(--qm-accent); outline-offset: 2px; }
+
+/* ---- Panels ---- */
+.qm-panel {
+  background: var(--qm-surface); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius); padding: 18px 20px 20px;
+  box-shadow: var(--qm-shadow-sm); margin-bottom: 18px;
+}
+.qm-panel-head {
+  display: flex; flex-wrap: wrap; gap: 12px;
+  align-items: flex-start; justify-content: space-between; margin-bottom: 14px;
+}
+.qm-panel-title { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.01em; color: var(--qm-text); }
+.qm-panel-sub { margin: 3px 0 0; font-size: 12px; color: var(--qm-muted); max-width: 80ch; }
+.qm-panel-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.qm-panel-action-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* ---- KPI cards ---- */
+.qm-kpi-grid {
+  display: grid; gap: 12px; margin-bottom: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+.qm-module-kpis {
+  display: grid; gap: 12px; margin-bottom: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+}
+.qm-kpi {
+  position: relative; overflow: hidden; text-align: left;
+  background: var(--qm-surface); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius); padding: 14px 16px 15px 18px;
+  box-shadow: var(--qm-shadow-sm);
+  display: flex; flex-direction: column; gap: 4px;
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+}
+.qm-kpi-clickable { cursor: pointer; font: inherit; width: 100%; }
+.qm-kpi-clickable:hover { transform: translateY(-2px); box-shadow: var(--qm-shadow); border-color: var(--qm-border-strong); }
+.qm-kpi-active { border-color: var(--qm-indigo); }
+.qm-kpi-head { display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 700; color: var(--qm-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.qm-kpi-icon { font-size: 14px; }
+.qm-kpi-value { display: flex; align-items: baseline; gap: 5px; }
+.qm-kpi-number { font-size: 27px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--qm-text); }
+.qm-kpi-unit { font-size: 12px; font-weight: 600; color: var(--qm-muted); }
+.qm-kpi-hint { font-size: 11.5px; color: var(--qm-muted); }
+.qm-kpi-rail { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--qm-border-strong); }
+.qm-kpi-good .qm-kpi-rail { background: var(--qm-good); }
+.qm-kpi-warning .qm-kpi-rail { background: var(--qm-warning); }
+.qm-kpi-danger .qm-kpi-rail { background: var(--qm-danger); }
+.qm-kpi-neutral .qm-kpi-rail { background: var(--qm-indigo); }
+
+.qm-tone-good { color: var(--qm-good); }
+.qm-tone-warning { color: var(--qm-warning); }
+.qm-tone-danger { color: var(--qm-danger); }
+.qm-tone-neutral { color: var(--qm-text-2); }
+.qm-good-text { color: var(--qm-good); }
+.qm-danger-text { color: var(--qm-danger); }
+.qm-warning-text { color: var(--qm-warning); }
+
+/* ---- Buttons ---- */
+.qm-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border-radius: var(--qm-radius-sm); padding: 9px 15px; min-height: 38px;
+  font: inherit; font-size: 13px; font-weight: 650; cursor: pointer;
+  border: 1px solid transparent; transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
+  white-space: nowrap;
+}
+.qm-btn:active { transform: translateY(1px); }
+.qm-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.qm-btn:focus-visible { outline: 2px solid var(--qm-accent); outline-offset: 2px; }
+.qm-btn-primary { background: var(--qm-navy-2); color: #fff; }
+.qm-btn-primary:hover:not(:disabled) { background: var(--qm-indigo); }
+.qm-btn-outline { background: var(--qm-surface); color: var(--qm-text-2); border-color: var(--qm-border-strong); }
+.qm-btn-outline:hover:not(:disabled) { border-color: var(--qm-indigo); color: var(--qm-indigo); }
+.qm-btn-ghost { background: transparent; color: var(--qm-muted); }
+.qm-btn-ghost:hover:not(:disabled) { background: var(--qm-surface-3); color: var(--qm-text); }
+.qm-btn-danger { background: var(--qm-danger); color: #fff; }
+.qm-btn-danger:hover:not(:disabled) { filter: brightness(1.07); }
+.qm-btn-sm { min-height: 30px; padding: 5px 11px; font-size: 12px; border-radius: 7px; }
+.qm-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: 7px; border: 1px solid transparent;
+  background: transparent; cursor: pointer; font-size: 13px; color: var(--qm-muted);
+}
+.qm-icon-btn:hover { background: var(--qm-surface-3); color: var(--qm-text); }
+.qm-icon-danger:hover { background: var(--qm-danger-soft); color: var(--qm-danger); }
+.qm-link { color: var(--qm-indigo); font-weight: 600; text-decoration: none; }
+.qm-link:hover { text-decoration: underline; }
+
+/* ---- Inputs ---- */
+.qm-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; position: relative; }
+.qm-label { font-size: 11.5px; font-weight: 700; color: var(--qm-text-2); letter-spacing: 0.01em; }
+.qm-req { color: var(--qm-danger); }
+.qm-hint { font-size: 11.5px; color: var(--qm-muted); margin: 0; }
+.qm-field-error { font-size: 11.5px; color: var(--qm-danger); font-weight: 600; }
+.qm-input {
+  width: 100%; min-height: 38px; padding: 8px 11px;
+  border-radius: var(--qm-radius-sm); border: 1px solid var(--qm-border-strong);
+  background: var(--qm-surface); color: var(--qm-text);
+  font: inherit; font-size: 13px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.qm-input::placeholder { color: var(--qm-faint); }
+.qm-input:hover:not(:disabled) { border-color: var(--qm-faint); }
+.qm-input:focus { outline: none; border-color: var(--qm-indigo); box-shadow: 0 0 0 3px var(--qm-indigo-soft); }
+.qm-input:disabled { background: var(--qm-surface-2); color: var(--qm-muted); }
+.qm-input-error { border-color: var(--qm-danger); }
+.qm-textarea { min-height: 76px; resize: vertical; }
+
+/* ---- Date input ----
+   The native calendar button is nearly invisible on a light surface and all but
+   disappears on a dark one. It is tinted with the module's accent and given a
+   hit area big enough to tap, so "pick a date" reads as an action rather than
+   as decoration. `color-scheme` makes the browser's own picker match the theme. */
+.qm-date-input { color-scheme: light; }
+.qm-page[data-theme="dark"] .qm-date-input,
+html[data-theme="dark"] .qm-date-input,
+body[data-theme="dark"] .qm-date-input,
+html.dark .qm-date-input { color-scheme: dark; }
+.qm-date-input::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  padding: 3px;
+  border-radius: 5px;
+  opacity: 1;
+  /* The accent tint is applied as a mask so the icon keeps its shape in both
+     themes instead of being a black glyph on a dark field. */
+  background-color: var(--qm-indigo);
+  -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M7 2v2H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2H7zm12 8v9H5v-9h14z'/></svg>");
+  mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M7 2v2H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2H7zm12 8v9H5v-9h14z'/></svg>");
+  -webkit-mask-size: 17px 17px;
+  mask-size: 17px 17px;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  width: 26px;
+  height: 26px;
+  transition: background-color 0.15s, transform 0.15s;
+}
+.qm-date-input::-webkit-calendar-picker-indicator:hover {
+  background-color: var(--qm-accent);
+  transform: scale(1.08);
+}
+.qm-date-input:focus::-webkit-calendar-picker-indicator { background-color: var(--qm-accent); }
+
+/* ---- Multi-select chips ---- */
+.qm-chip-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.qm-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 6px 3px 9px; border-radius: var(--qm-radius-pill);
+  background: var(--qm-indigo-soft); color: var(--qm-indigo);
+  border: 1px solid color-mix(in srgb, var(--qm-indigo) 30%, transparent);
+  font-size: 11.5px; font-weight: 650;
+}
+.qm-chip-remove {
+  border: 0; background: transparent; color: inherit; cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 0 2px; border-radius: 50%;
+}
+.qm-chip-remove:hover { color: var(--qm-danger); }
+.qm-select-option-on { font-weight: 700; }
+.qm-operation-picker { display: flex; flex-direction: column; gap: 7px; }
+.qm-operation-trigger {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  text-align: left; cursor: pointer;
+}
+.qm-operation-trigger:hover { border-color: var(--qm-indigo); }
+.qm-operation-trigger-icon { color: var(--qm-muted); font-size: 11px; }
+.qm-operation-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.qm-operation-more { border: 0; background: transparent; color: var(--qm-indigo); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; padding: 3px 5px; }
+.qm-operation-more-badge {
+  border-radius: var(--qm-radius-pill); padding: 3px 9px;
+  background: var(--qm-indigo-soft);
+  border: 1px solid color-mix(in srgb, var(--qm-indigo) 30%, transparent);
+}
+.qm-operation-picker-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+
+/* ---- The read-only order facts, bound from the selected order ---- */
+/* One quiet line under the Order Number field: buyer, style and total qty. */
+.qm-order-strip {
+  grid-column: 1 / -1;
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 16px;
+  margin-top: -4px;
+  font-size: 12px; line-height: 1.5;
+}
+.qm-order-strip-tag {
+  font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--qm-muted);
+}
+.qm-order-strip-fact { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
+.qm-order-strip-label { color: var(--qm-muted); font-size: 11.5px; white-space: nowrap; }
+.qm-order-strip-fact strong { color: var(--qm-text-2); font-weight: 650; }
+@media (max-width: 620px) {
+  .qm-order-strip { gap: 2px 10px; }
+}
+.qm-operation-options { display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; margin: 12px 0; border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm); }
+.qm-operation-option { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-bottom: 1px solid var(--qm-border); cursor: pointer; font-size: 13px; }
+.qm-operation-option:last-child { border-bottom: 0; }
+.qm-operation-option:hover { background: var(--qm-surface-2); }
+.qm-operation-option input { accent-color: var(--qm-indigo); }
+.qm-operation-add { display: flex; gap: 8px; align-items: center; }
+.qm-operation-add .qm-input { flex: 1; }
+@media (max-width: 620px) { .qm-operation-add { align-items: stretch; flex-direction: column; } }
+
+/* ---- Colour: a compact box, then one quantity card per chosen colour ---- */
+/* The whole colour block spans the form, whatever column count the grid has. */
+.qm-span-full { grid-column: 1 / -1; }
+.qm-color-block { display: flex; flex-direction: column; }
+.qm-color-picker { position: relative; display: flex; flex-direction: column; gap: 7px; }
+.qm-color-control-row { display: flex; }
+
+/* The closed box: chips INSIDE it, one line high, never taller as colours are
+   added — the rest collapse into the "+N more" badge. */
+.qm-color-control {
+  flex: 1 1 auto; min-width: 0; width: 100%;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  cursor: pointer; text-align: left; overflow: hidden; white-space: nowrap;
+}
+.qm-color-control:disabled { cursor: not-allowed; }
+.qm-color-control-open { border-color: var(--qm-indigo); box-shadow: 0 0 0 2px var(--qm-indigo-soft); }
+.qm-color-control-values {
+  display: flex; align-items: center; gap: 5px; flex-wrap: nowrap;
+  min-width: 0; overflow: hidden;
+}
+.qm-color-placeholder { color: var(--qm-muted); overflow: hidden; text-overflow: ellipsis; }
+.qm-color-caret { flex: none; color: var(--qm-muted); font-size: 11px; margin-left: auto; }
+.qm-color-tag {
+  display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; max-width: 120px;
+  padding: 1px 4px 1px 8px; border-radius: var(--qm-radius-pill);
+  background: var(--qm-indigo-soft); color: var(--qm-indigo);
+  border: 1px solid color-mix(in srgb, var(--qm-indigo) 30%, transparent);
+  font-size: 11.5px; font-weight: 650;
+}
+.qm-color-tag-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qm-color-tag-x {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 14px; height: 14px; border-radius: 50%; cursor: pointer; font-size: 13px; line-height: 1;
+}
+.qm-color-tag-x:hover { background: color-mix(in srgb, var(--qm-danger) 22%, transparent); color: var(--qm-danger); }
+.qm-color-more {
+  flex: none; padding: 1px 8px; border-radius: var(--qm-radius-pill); cursor: pointer;
+  font-size: 11px; font-weight: 700; white-space: nowrap;
+  background: var(--qm-surface-3); color: var(--qm-text-2); border: 1px dashed var(--qm-border-strong);
+}
+.qm-color-more:hover { color: var(--qm-indigo); border-color: var(--qm-indigo); }
+
+.qm-color-menu {
+  position: absolute; z-index: 46; top: calc(100% + 4px); left: 0; right: 0;
+  padding: 10px; background: var(--qm-surface);
+  border: 1px solid var(--qm-border-strong); border-radius: var(--qm-radius-sm);
+  box-shadow: var(--qm-shadow-lg);
+}
+.qm-color-options {
+  display: flex; flex-direction: column; max-height: 220px; overflow-y: auto;
+  margin: 8px 0 0; border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm);
+}
+/* The Add row of the menu: a colour the order does not carry. */
+.qm-color-add { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.qm-color-add .qm-input { flex: 1; min-width: 0; }
+/* The "+N more" dialog's chip list. */
+.qm-color-chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ---- The Color field that heads the Quantities section ---- */
+.qm-qty-color-field { margin-bottom: 14px; }
+.qm-qty-color-field .qm-field { max-width: 420px; }
+
+/* ---- Color-wise quantity COLUMNS, inside the Quantities section ---- */
+/* The Daily Production layout: every selected colour is one bordered block, its
+   figures stacked vertically inside it. Blocks sit side by side as columns on a
+   wide dialog and wrap to a grid on a narrow one, so three colours read as three
+   columns rather than as three wide rows. */
+/* The closing TOTAL card of the colour list: the same card as a colour, tinted so
+   it reads as the sum rather than as another colour. */
+.qc-color-data-total {
+  background: var(--qm-indigo-soft);
+  border-color: color-mix(in srgb, var(--qm-indigo) 26%, transparent);
+}
+.qc-color-data-total .qc-color-data-name { color: var(--qm-indigo); }
+/* The Total card is LIGHT, so its metrics box needs the light palette too — the
+   dark-theme colours it inherits would print near-invisible numbers on it. */
+.qc-color-data-total .qc-color-metrics {
+  background: var(--qm-surface);
+  border-color: var(--qm-border);
+}
+.qc-color-data-total .qc-color-metric > span {
+  color: var(--qm-muted);
+  border-top-color: var(--qm-border);
+}
+.qc-color-data-total .qc-color-metric > strong {
+  color: var(--qm-text);
+  border-top-color: var(--qm-border);
+}
+/* The metrics are STACKED beside the OK figure, so each row is divided by a top border. */
+.qc-color-data-total .qc-color-metric { border-top-color: var(--qm-border); }
+.qc-color-data-total .qc-color-metric:first-child { border-top: 0; }
+.qc-color-data-total .qc-color-total-cell {
+  display: flex; flex-direction: column; gap: 4px;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase;
+  color: var(--qm-muted);
+}
+.qc-color-data-total .qc-color-total-cell strong {
+  display: flex; align-items: center;
+  min-height: 40px; padding: 0 12px;
+  border-radius: 8px;
+  background: var(--qm-surface);
+  font-size: 15px; font-weight: 700; color: var(--qm-text);
+  font-variant-numeric: tabular-nums;
+}
+.qm-color-columns { margin-top: 14px; }
+.qm-color-columns-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  margin-bottom: 7px;
+  font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--qm-muted);
+}
+.qm-color-columns-head > span:last-child { font-weight: 600; letter-spacing: 0.03em; opacity: 0.85; text-transform: none; }
+.qm-color-columns-grid {
+  display: grid; gap: 10px;
+  /* Four to a row on a full-width dialog; the count steps down with the room. */
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+}
+.qm-color-column {
+  display: flex; flex-direction: column; min-width: 0;
+  border-radius: var(--qm-radius-sm);
+  background: var(--qm-surface-2); border: 1px solid var(--qm-border);
+  overflow: hidden;
+}
+/* A colour's name is the block heading, on its own tinted band. */
+.qm-color-column-head {
+  padding: 6px 9px;
+  background: var(--qm-surface-3);
+  border-bottom: 1px solid var(--qm-border);
+  font-size: 11px; font-weight: 750; letter-spacing: 0.02em;
+  color: var(--qm-text);
+}
+.qm-color-column-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qm-color-column-fields {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 9px;
+}
+.qm-color-column .qm-field { gap: 2px; }
+.qm-color-column .qm-label { font-size: 10px; letter-spacing: 0.03em; text-transform: uppercase; }
+.qm-color-column .qm-input { width: 100%; padding: 6px 8px; font-size: 13px; }
+/* The closing block is the sum, read only — never an input. */
+.qm-color-column-total {
+  background: var(--qm-indigo-soft);
+  border-color: color-mix(in srgb, var(--qm-indigo) 26%, transparent);
+}
+.qm-color-column-total .qm-color-column-head {
+  background: transparent;
+  border-bottom-color: color-mix(in srgb, var(--qm-indigo) 22%, transparent);
+  color: var(--qm-indigo);
+}
+/* Each figure cell is exactly as tall as one labelled input, so the sum lines up
+   with the box beside it across every column. */
+.qm-color-column-total .qm-color-column-fields { gap: 8px; }
+.qm-color-total-cell {
+  display: flex; flex-direction: column; gap: 2px;
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--qm-muted);
+}
+.qm-color-total-cell strong {
+  display: flex; align-items: center;
+  height: 32px; padding: 0 8px;
+  border-radius: var(--qm-radius-sm);
+  background: var(--qm-surface);
+  font-size: 13px; font-weight: 700; color: var(--qm-text); font-variant-numeric: tabular-nums;
+}
+/* The per-colour pass rate: a read-only badge closing each column, directly
+   under that colour's figures. It spans the column's full width and never wraps
+   its number, so a narrow column cannot push the badge out of the block. */
+.qm-pass-badge {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
+  min-width: 0;
+  margin-top: 2px; padding: 5px 8px;
+  border-radius: var(--qm-radius-pill);
+  background: var(--qm-surface-3);
+  border: 1px solid var(--qm-border);
+  font-size: 10px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase;
+  color: var(--qm-muted);
+}
+.qm-pass-badge > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qm-pass-badge strong {
+  flex: none; white-space: nowrap;
+  font-size: 12px; font-weight: 750; letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--qm-text);
+}
+/* Nothing checked yet — printed, but muted. */
+.qm-pass-badge-idle { opacity: 0.75; }
+.qm-pass-badge-idle strong { color: var(--qm-muted); }
+/* The combined rate closing the Total column. */
+.qm-pass-badge-total {
+  background: var(--qm-surface);
+  border-color: color-mix(in srgb, var(--qm-indigo) 35%, transparent);
+  color: var(--qm-indigo);
+}
+.qm-pass-badge-total strong { color: var(--qm-indigo); }
+@media (max-width: 620px) {
+  .qm-color-columns-head > span:last-child { display: none; }
+  .qm-color-columns-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.qm-num { font-variant-numeric: tabular-nums; }
+.qm-disabled { opacity: 0.7; }
+.qm-form-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.qm-span-2 { grid-column: span 2; }
+@media (max-width: 620px) { .qm-span-2 { grid-column: auto; } }
+/* Inspection details — FOUR boxes on one row: date, shift, order number, QC.
+   The quantity boxes, the colour block and the order strip already span the
+   row, so the remaining fields sit four across instead of two. Narrower screens
+   step down to two, then one, rather than squeezing a date input to nothing. */
+.qm-inline-inspection-form .qm-form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) {
+  .qm-inline-inspection-form .qm-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .qm-inline-inspection-form .qm-form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+/* The quantity boxes flow on ONE row on a wide dialog and wrap to a tidy grid on
+   a narrow one — the column count follows how many boxes the type actually shows
+   (five inline, six end-line), so no box is squeezed and none is clipped. */
+.qm-inline-inspection-form .qm-form-grid.qm-qty-grid {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+@media (max-width: 620px) {
+  .qm-inline-inspection-form .qm-form-grid.qm-qty-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 400px) {
+  .qm-inline-inspection-form .qm-form-grid.qm-qty-grid { grid-template-columns: minmax(0, 1fr); }
+}
+/* The calculated strip under the colour cards: Total Checked, Alter Pcs,
+   Defect / Reject Pcs, Rework Pcs and the auto OK Pcs / Check Complete. */
+.qm-inline-inspection-form .qm-form-grid.qm-ok-grid {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  margin-top: 12px;
+}
+@media (max-width: 620px) {
+  .qm-inline-inspection-form .qm-form-grid.qm-ok-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 400px) {
+  .qm-inline-inspection-form .qm-form-grid.qm-ok-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Searchable select */
+.qm-select-control { position: relative; }
+.qm-select-control .qm-input { padding-right: 46px; }
+.qm-select-clear,
+.qm-select-chevron {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  background: transparent; border: 0; color: var(--qm-muted); cursor: pointer;
+  font-size: 13px; line-height: 1; padding: 4px;
+}
+.qm-select-chevron { right: 8px; pointer-events: none; }
+.qm-select-clear { right: 24px; font-size: 15px; }
+.qm-select-clear:hover { color: var(--qm-danger); }
+.qm-select-menu {
+  /* Above the sticky tab bar (40) so a dropdown opened near the top of the form
+     is never clipped by it, and below the sidebar menu (900) and the dialogs. */
+  position: absolute; z-index: 45; top: calc(100% + 4px); left: 0; right: 0;
+  max-height: 264px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
+  background: var(--qm-surface); border: 1px solid var(--qm-border-strong);
+  border-radius: var(--qm-radius-sm); box-shadow: var(--qm-shadow-lg);
+}
+.qm-select-option {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border: 0; background: transparent; border-radius: 6px;
+  font: inherit; font-size: 12.5px; color: var(--qm-text); text-align: left; cursor: pointer;
+}
+.qm-select-option:hover,
+.qm-select-option-active { background: var(--qm-indigo-soft); color: var(--qm-indigo); }
+.qm-select-hint { font-size: 11px; color: var(--qm-muted); }
+.qm-select-add { color: var(--qm-indigo); font-weight: 650; }
+.qm-select-empty { padding: 9px 10px; font-size: 12px; color: var(--qm-muted); }
+
+/* ---- Segmented control ---- */
+.qm-segmented {
+  display: inline-flex; padding: 3px; gap: 2px;
+  background: var(--qm-surface-3); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius-sm);
+}
+.qm-segment {
+  border: 0; background: transparent; color: var(--qm-muted);
+  padding: 7px 13px; border-radius: 6px; font: inherit; font-size: 12px; font-weight: 650;
+  cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+}
+.qm-segment:hover { color: var(--qm-text); }
+.qm-segment-active { background: var(--qm-surface); color: var(--qm-text); box-shadow: var(--qm-shadow-sm); }
+.qm-segment-badge {
+  background: var(--qm-indigo-soft); color: var(--qm-indigo);
+  border-radius: var(--qm-radius-pill); padding: 0 6px; font-size: 10.5px; font-weight: 800;
+}
+
+/* ---- Filter bar ---- */
+.qm-filters {
+  background: var(--qm-surface); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius); padding: 14px 16px 12px;
+  box-shadow: var(--qm-shadow-sm); margin-bottom: 18px;
+}
+.qm-filter-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.qm-preset {
+  border: 1px solid var(--qm-border-strong); background: var(--qm-surface);
+  color: var(--qm-muted); border-radius: var(--qm-radius-pill);
+  padding: 5px 13px; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer;
+  transition: all 0.15s;
+}
+.qm-preset:hover { border-color: var(--qm-indigo); color: var(--qm-indigo); }
+.qm-preset-active { background: var(--qm-navy-2); border-color: var(--qm-navy-2); color: #fff; }
+.qm-filter-grid {
+  display: grid; gap: 10px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  margin-bottom: 10px;
+}
+.qm-filter-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.qm-filter-summary { font-size: 11.5px; color: var(--qm-muted); }
+
+/* ---- Tables ---- */
+.qm-table-panel { display: flex; flex-direction: column; gap: 12px; }
+.qm-table-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.qm-table-search { position: relative; flex: 1 1 280px; display: flex; align-items: center; }
+.qm-table-search > span { position: absolute; left: 11px; color: var(--qm-faint); font-size: 15px; }
+.qm-search-input { padding-left: 32px; }
+.qm-table-columns { position: relative; }
+.qm-column-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+  min-width: 210px; max-height: 320px; overflow-y: auto;
+  background: var(--qm-surface); border: 1px solid var(--qm-border-strong);
+  border-radius: var(--qm-radius-sm); box-shadow: var(--qm-shadow-lg); padding: 8px;
+}
+.qm-column-title { margin: 0 0 6px; padding: 0 4px; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--qm-faint); }
+.qm-column-item { display: flex; align-items: center; gap: 8px; padding: 6px 6px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
+.qm-column-item:hover { background: var(--qm-surface-3); }
+.qm-bulk-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 9px 12px; border-radius: var(--qm-radius-sm);
+  background: var(--qm-indigo-soft); border: 1px solid var(--qm-border);
+  font-size: 12.5px; color: var(--qm-indigo);
+}
+.qm-table-scroll {
+  overflow: auto; max-height: 70vh;
+  border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm);
+  -webkit-overflow-scrolling: touch;
+}
+.qm-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; min-width: 760px; }
+.qm-table thead th {
+  position: sticky; top: 0; z-index: 5;
+  background: var(--qm-surface-2); color: var(--qm-muted);
+  text-align: left; padding: 10px 12px; font-size: 10.5px; font-weight: 800;
+  text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap;
+  border-bottom: 1px solid var(--qm-border);
+}
+.qm-table thead th.right, .qm-table td.right { text-align: right; }
+.qm-th-sorted { color: var(--qm-indigo); }
+.qm-th-sort {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: transparent; border: 0; padding: 0; color: inherit;
+  font: inherit; font-size: inherit; font-weight: inherit; text-transform: inherit;
+  letter-spacing: inherit; cursor: pointer;
+}
+.qm-sort-arrow { font-size: 9px; opacity: 0.7; }
+.qm-table tbody td { padding: 10px 12px; border-bottom: 1px solid var(--qm-border); color: var(--qm-text); vertical-align: middle; }
+/* The process cell never wraps: its tags truncate and the rest fold behind the
+   "+N more" badge, so a row with many processes is the same height as any other. */
+.qm-table tbody td .qm-process-cell { white-space: nowrap; }
+.qm-table tbody tr:last-child td { border-bottom: 0; }
+.qm-table tbody tr:hover { background: var(--qm-surface-2); }
+.qm-tr-selected { background: var(--qm-indigo-soft) !important; }
+.qm-th-check, .qm-td-check { width: 38px; text-align: center; }
+.qm-th-actions { position: sticky; right: 0; background: var(--qm-surface-2); width: 1%; white-space: nowrap; }
+.qm-td-actions { white-space: nowrap; text-align: right; }
+.qm-table-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.qm-table-count { font-size: 12px; color: var(--qm-muted); }
+.qm-pager { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.qm-page-size { width: auto; min-height: 30px; padding: 4px 8px; font-size: 12px; }
+
+.qm-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+.qm-strong { font-weight: 700; }
+.qm-nowrap { white-space: nowrap; display: inline-flex; flex-direction: column; }
+.qm-sub { display: block; font-size: 11px; color: var(--qm-muted); }
+.qm-cell-wrap { max-width: 260px; white-space: normal; }
+.qm-sub-tag {
+  display: inline-block; padding: 2px 8px; border-radius: var(--qm-radius-pill);
+  background: var(--qm-surface-3); color: var(--qm-text-2); font-size: 11px; font-weight: 650;
+}
+.qm-type-chip {
+  display: inline-block; padding: 2px 9px; border-radius: var(--qm-radius-pill);
+  background: var(--qm-indigo-soft); color: var(--qm-indigo);
+  font-size: 10.5px; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase;
+}
+
+/* ---- PROCESS / LINE OUTPUT cell ----
+   A check can cover many processes. The cell shows the first two as tags and folds
+   the rest behind "+N more", so the row stays ONE line tall and every column keeps
+   its alignment. The badge opens a dialog listing all of them. */
+.qm-process-cell {
+  display: inline-flex; align-items: center; gap: 4px;
+  max-width: 100%; min-width: 0; white-space: nowrap;
+}
+.qm-process-tag {
+  display: inline-block; max-width: 130px;
+  padding: 2px 8px; border-radius: var(--qm-radius-pill);
+  background: var(--qm-surface-3); color: var(--qm-text-2);
+  border: 1px solid var(--qm-border);
+  font-size: 11px; font-weight: 650;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.qm-process-more {
+  flex: none; padding: 2px 8px; border-radius: var(--qm-radius-pill);
+  background: var(--qm-indigo-soft); color: var(--qm-indigo);
+  border: 1px dashed color-mix(in srgb, var(--qm-indigo) 40%, transparent);
+  font-size: 11px; font-weight: 800; cursor: pointer; white-space: nowrap;
+}
+.qm-process-more:hover { background: var(--qm-indigo); color: #fff; border-style: solid; }
+.qm-process-more:focus-visible { outline: 2px solid var(--qm-indigo); outline-offset: 2px; }
+/* The full list inside the dialog: one process per line, scrollable when long. */
+.qm-process-list {
+  margin: 0; padding: 0; list-style: none;
+  max-height: min(52vh, 420px); overflow-y: auto;
+  border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm);
+  background: var(--qm-surface);
+}
+.qm-process-list-item {
+  padding: 9px 12px; font-size: 13px; color: var(--qm-text);
+  overflow-wrap: anywhere;
+}
+.qm-process-list-item + .qm-process-list-item { border-top: 1px solid var(--qm-border); }
+
+/* ---- Pills and rates ---- */
+.qm-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 10px; border-radius: var(--qm-radius-pill);
+  font-size: 11px; font-weight: 700; white-space: nowrap; border: 1px solid transparent;
+}
+.qm-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.qm-pill-success { background: var(--qm-good-soft); color: var(--qm-good); border-color: color-mix(in srgb, var(--qm-good) 26%, transparent); }
+.qm-pill-warning { background: var(--qm-warning-soft); color: var(--qm-warning); border-color: color-mix(in srgb, var(--qm-warning) 26%, transparent); }
+.qm-pill-danger { background: var(--qm-danger-soft); color: var(--qm-danger); border-color: color-mix(in srgb, var(--qm-danger) 26%, transparent); }
+.qm-pill-info { background: var(--qm-info-soft); color: var(--qm-info); border-color: color-mix(in srgb, var(--qm-info) 26%, transparent); }
+.qm-pill-neutral { background: var(--qm-surface-3); color: var(--qm-text-2); border-color: var(--qm-border); }
+.qm-pill-empty { color: var(--qm-faint); background: transparent; }
+.qm-rate { font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 700; font-variant-numeric: tabular-nums; }
+.qm-rate-good { color: var(--qm-good); }
+.qm-rate-warning { color: var(--qm-warning); }
+.qm-rate-danger { color: var(--qm-danger); }
+
+/* ---- Dashboard ---- */
+.qm-dashboard { display: flex; flex-direction: column; gap: 0; }
+.qm-dash-grid { display: grid; gap: 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.qm-dash-grid > .qm-span-2 { grid-column: span 2; }
+.qm-dash-grid > .qm-span-3 { grid-column: span 3; }
+@media (max-width: 1180px) {
+  .qm-dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .qm-dash-grid > .qm-span-3 { grid-column: span 2; }
+}
+@media (max-width: 820px) {
+  .qm-dash-grid { grid-template-columns: 1fr; }
+  .qm-dash-grid > .qm-span-2, .qm-dash-grid > .qm-span-3 { grid-column: auto; }
+}
+
+.qm-alert-strip {
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  background: var(--qm-surface); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius); padding: 12px 16px; margin-bottom: 18px;
+  box-shadow: var(--qm-shadow-sm);
+}
+.qm-alert-strip-summary { display: flex; align-items: center; gap: 12px; }
+.qm-alert-strip-icon { font-size: 20px; }
+.qm-alert-strip-summary strong { display: block; font-size: 13px; color: var(--qm-text); }
+.qm-alert-strip-summary span { font-size: 12px; color: var(--qm-muted); }
+.qm-alert-strip-list { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.qm-alert-chip {
+  border: 1px solid var(--qm-border); background: var(--qm-surface-2);
+  border-radius: var(--qm-radius-pill); padding: 5px 12px;
+  font: inherit; font-size: 11.5px; font-weight: 650; cursor: pointer; color: var(--qm-text-2);
+  max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.qm-alert-chip-critical { border-color: color-mix(in srgb, var(--qm-danger) 40%, transparent); color: var(--qm-danger); background: var(--qm-danger-soft); }
+.qm-alert-chip-warning { border-color: color-mix(in srgb, var(--qm-warning) 40%, transparent); color: var(--qm-warning); background: var(--qm-warning-soft); }
+
+/* ---- Charts ---- */
+.qm-chart { width: 100%; }
+.qm-chart-svg { width: 100%; height: auto; display: block; }
+.qm-chart-grid { stroke: var(--qm-border); stroke-width: 1; stroke-dasharray: 3 4; }
+.qm-chart-axis { fill: var(--qm-faint); font-size: 10px; font-family: inherit; }
+.qm-chart-col rect { transition: opacity 0.15s; }
+.qm-chart-col:hover rect { opacity: 1; }
+.qm-chart-point { stroke: var(--qm-surface); stroke-width: 1.5; }
+.qm-chart-legend { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; font-size: 11.5px; color: var(--qm-muted); }
+.qm-chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.qm-legend-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.qm-chart-empty { padding: 32px 12px; text-align: center; color: var(--qm-muted); font-size: 12.5px; }
+
+.qm-bars { display: flex; flex-direction: column; gap: 8px; }
+.qm-bars-caption { display: flex; gap: 16px; flex-wrap: wrap; font-size: 11.5px; font-weight: 650; margin-bottom: 4px; }
+.qm-bar-row { display: grid; grid-template-columns: 22px minmax(70px, 130px) 1fr 52px 74px; gap: 10px; align-items: center; font-size: 12px; }
+.qm-bar-rank { color: var(--qm-faint); font-weight: 700; font-size: 11px; }
+.qm-bar-label { color: var(--qm-text-2); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qm-bar-track { height: 10px; background: var(--qm-surface-3); border-radius: var(--qm-radius-pill); overflow: hidden; }
+.qm-bar-fill { height: 100%; border-radius: var(--qm-radius-pill); transition: width 0.3s ease; }
+.qm-bar-fill.good { background: var(--qm-good); }
+.qm-bar-fill.warning { background: var(--qm-warning); }
+.qm-bar-fill.danger { background: var(--qm-danger); }
+.qm-bar-value { text-align: right; font-weight: 750; font-variant-numeric: tabular-nums; }
+.qm-bar-meta { text-align: right; color: var(--qm-muted); font-size: 11px; }
+.qm-bar-wrap { width: 100%; background: var(--qm-surface-3); border-radius: var(--qm-radius-pill); overflow: hidden; }
+.qm-bar { border-radius: var(--qm-radius-pill); }
+.qm-bar-accent { background: var(--qm-indigo); }
+.qm-bar-good { background: var(--qm-good); }
+.qm-bar-warning { background: var(--qm-warning); }
+.qm-bar-danger { background: var(--qm-danger); }
+
+.qm-perf-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-top: 16px; }
+.qm-perf-card { border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm); padding: 11px 12px; background: var(--qm-surface-2); }
+.qm-perf-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 750; color: var(--qm-text-2); }
+.qm-perf-list { margin: 8px 0 0; display: grid; gap: 3px; }
+.qm-perf-list div { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+.qm-perf-list dt { color: var(--qm-muted); }
+.qm-perf-list dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.qm-gauges { display: flex; gap: 12px; justify-content: space-around; flex-wrap: wrap; }
+.qm-gauge { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.qm-gauge-svg { width: 104px; height: 104px; }
+.qm-gauge-track { fill: none; stroke: var(--qm-surface-3); stroke-width: 9; }
+.qm-gauge-arc { fill: none; stroke-width: 9; stroke-linecap: round; transition: stroke-dasharray 0.4s ease; }
+.qm-gauge-arc.good { stroke: var(--qm-good); }
+.qm-gauge-arc.warning { stroke: var(--qm-warning); }
+.qm-gauge-arc.danger { stroke: var(--qm-danger); }
+.qm-gauge-text { fill: var(--qm-text); font-size: 18px; font-weight: 800; font-family: inherit; }
+.qm-gauge-label { font-size: 11px; font-weight: 700; color: var(--qm-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+
+.qm-fpy-block { display: flex; flex-direction: column; gap: 12px; }
+.qm-fpy-big { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.qm-fpy-number { font-size: 40px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; color: var(--qm-text); }
+.qm-fpy-big.qm-tone-good .qm-fpy-number { color: var(--qm-good); }
+.qm-fpy-big.qm-tone-warning .qm-fpy-number { color: var(--qm-warning); }
+.qm-fpy-big.qm-tone-danger .qm-fpy-number { color: var(--qm-danger); }
+.qm-fpy-label { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--qm-muted); }
+.qm-fpy-facts { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.qm-fpy-facts div { border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm); padding: 8px 10px; background: var(--qm-surface-2); }
+.qm-fpy-facts span { display: block; font-size: 10.5px; color: var(--qm-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.qm-fpy-facts strong { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.qm-fpy-row { display: grid; grid-template-columns: minmax(80px, 120px) 1fr 52px; gap: 10px; align-items: center; font-size: 12px; }
+.qm-fpy-row .qm-bar-wrap { display: block; }
+
+.qm-severity-split { margin-top: 14px; }
+.qm-severity-bar { display: flex; height: 10px; border-radius: var(--qm-radius-pill); overflow: hidden; background: var(--qm-surface-3); }
+.qm-severity-bar span { height: 100%; }
+.qm-severity-bar .danger { background: var(--qm-danger); }
+.qm-severity-bar .warning { background: var(--qm-warning); }
+.qm-severity-bar .good { background: var(--qm-good); }
+.qm-severity-legend { display: flex; gap: 16px; flex-wrap: wrap; margin: 8px 0 0; padding: 0; list-style: none; font-size: 11.5px; color: var(--qm-muted); }
+.qm-severity-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.qm-severity-legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.qm-severity-legend i.danger { background: var(--qm-danger); }
+.qm-severity-legend i.warning { background: var(--qm-warning); }
+.qm-severity-legend i.good { background: var(--qm-good); }
+.qm-severity-legend strong { color: var(--qm-text); }
+
+.qm-mini-table-wrap { overflow-x: auto; }
+.qm-mini-table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 420px; }
+.qm-mini-table th { text-align: left; padding: 7px 9px; color: var(--qm-muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--qm-border); }
+.qm-mini-table td { padding: 8px 9px; border-bottom: 1px solid var(--qm-border); }
+.qm-mini-table tr:last-child td { border-bottom: 0; }
+.qm-mini-table .right { text-align: right; }
+
+.qm-sparkline { width: 100%; height: 40px; }
+.qm-sparkline polyline { stroke: var(--qm-indigo); }
+.qm-sparkline-empty { width: 100%; }
+
+/* ---- Forms and modal ---- */
+.qm-modal-backdrop {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center; padding: 18px;
+  background: rgba(9, 14, 26, 0.62);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+}
+.qm-modal {
+  background: var(--qm-surface); color: var(--qm-text);
+  border: 1px solid var(--qm-border); border-radius: var(--qm-radius);
+  width: 100%; max-width: 620px; max-height: 92vh;
+  display: flex; flex-direction: column;
+  box-shadow: var(--qm-shadow-lg);
+  animation: qm-pop 0.16s ease-out;
+}
+.qm-modal-wide { max-width: 960px; }
+.qm-modal-sm { max-width: 440px; padding: 22px; display: block; }
+.qm-modal-sm h3 { margin: 0 0 8px; font-size: 16px; }
+.qm-modal-sm p { margin: 0; color: var(--qm-muted); font-size: 13px; line-height: 1.6; }
+@keyframes qm-pop { from { opacity: 0; transform: translateY(8px) scale(0.99); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .qm-modal { animation: none; } }
+.qm-modal-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 18px 22px 14px; border-bottom: 1px solid var(--qm-border);
+}
+.qm-modal-head h3 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -0.01em; }
+.qm-modal-head p { margin: 4px 0 0; font-size: 12px; color: var(--qm-muted); }
+/* The inspection-type switch, sitting in the dialog's headline. */
+.qm-form-type-switch { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; background: var(--qm-surface-3); border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm); }
+.qm-form-type-btn {
+  border: 0; background: transparent; color: var(--qm-muted); cursor: pointer;
+  padding: 5px 11px; border-radius: 6px; font: inherit; font-size: 12.5px; font-weight: 700;
+}
+.qm-form-type-btn:hover { color: var(--qm-text); }
+.qm-form-type-active { background: var(--qm-surface); color: var(--qm-text); box-shadow: var(--qm-shadow-sm); }
+.qm-modal-close {
+  border: 0; background: transparent; color: var(--qm-muted);
+  font-size: 22px; line-height: 1; cursor: pointer; padding: 2px 6px; border-radius: 6px;
+}
+.qm-modal-close:hover { background: var(--qm-surface-3); color: var(--qm-text); }
+.qm-modal-body { padding: 18px 22px; overflow-y: auto; }
+.qm-modal-foot {
+  display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;
+  padding: 14px 22px; border-top: 1px solid var(--qm-border); background: var(--qm-surface-2);
+  border-radius: 0 0 var(--qm-radius) var(--qm-radius);
+}
+.qm-modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+
+.qm-form-section { margin-bottom: 22px; }
+/* The Inline form's first section sits directly under the dialog header, which
+   already has its own bottom border — a second rule there reads as a double line. */
+.qm-inline-inspection-form > .qm-form-section:first-of-type { margin-top: 0; }
+.qm-form-section-title {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 12px; font-size: 12px; font-weight: 800;
+  text-transform: uppercase; letter-spacing: 0.06em; color: var(--qm-muted);
+}
+.qm-form-section-title span {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: var(--qm-indigo-soft); color: var(--qm-indigo); font-size: 11px;
+}
+.qm-defect-row {
+  display: grid; grid-template-columns: 2fr 1.2fr 1fr 0.7fr 32px; gap: 10px;
+  align-items: end; padding: 10px; margin-bottom: 8px;
+  border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm);
+  background: var(--qm-surface-2);
+}
+.qm-defect-remove { align-self: end; margin-bottom: 4px; height: 38px; width: 32px; font-size: 18px; }
+@media (max-width: 720px) {
+  .qm-defect-row { grid-template-columns: 1fr 1fr; }
+  .qm-defect-remove { grid-column: span 2; width: 100%; }
+}
+.qm-photo-block { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 14px; border-top: 1px dashed var(--qm-border); padding-top: 14px; }
+.qm-photo-strip { display: flex; gap: 8px; flex-wrap: wrap; }
+.qm-photo { position: relative; width: 84px; height: 84px; border-radius: var(--qm-radius-sm); overflow: hidden; border: 1px solid var(--qm-border); display: block; }
+.qm-photo a { display: block; width: 100%; height: 100%; }
+.qm-photo-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+/* The upload queue, in the module's light palette. */
+.qm-photo-upload { color: var(--qm-muted); }
+.qm-photo-upload-bar { background: var(--qm-surface-3); }
+.qm-photo-upload-bar > span { background: var(--qm-info); }
+.qm-photo-upload-pct { color: var(--qm-text-2); }
+.qm-photo-upload-done .qm-photo-upload-bar > span { background: var(--qm-good); }
+.qm-photo-upload-done .qm-photo-upload-pct { color: var(--qm-good); }
+.qm-photo-upload-error .qm-photo-upload-bar > span { background: var(--qm-danger); }
+.qm-photo-upload-error .qm-photo-upload-pct { color: var(--qm-danger); }
+.qm-photo img { width: 100%; height: 100%; object-fit: cover; }
+.qm-photo-remove {
+  position: absolute; top: 2px; right: 2px; width: 20px; height: 20px;
+  border-radius: 50%; border: 0; background: rgba(0, 0, 0, 0.65); color: #fff;
+  font-size: 13px; line-height: 1; cursor: pointer;
+}
+.qm-live-readout {
+  display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  padding: 12px 14px; margin-top: 14px;
+  background: var(--qm-surface-2); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius-sm);
+}
+.qm-live-readout > div { display: flex; flex-direction: column; gap: 2px; }
+.qm-live-readout span { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--qm-muted); font-weight: 700; }
+.qm-live-readout strong,
+.qm-live-readout .qm-rate { font-size: 17px; font-weight: 800; }
+.qm-aql-strip {
+  display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  padding: 12px 14px; margin-top: 12px;
+  background: var(--qm-indigo-soft); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius-sm);
+}
+.qm-aql-strip > div { display: flex; flex-direction: column; gap: 2px; }
+.qm-aql-strip span { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--qm-muted); font-weight: 700; }
+.qm-aql-strip strong { font-size: 18px; font-weight: 800; }
+.qm-aql-verdict { padding: 6px 10px; border-radius: var(--qm-radius-sm); background: var(--qm-surface); border: 1px solid var(--qm-border); }
+
+/* ---- Detail drawer ---- */
+.qm-detail-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.qm-detail-grid { display: grid; gap: 10px 16px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 6px; }
+.qm-detail-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.qm-detail-item span { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--qm-muted); font-weight: 700; }
+.qm-detail-item strong { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.qm-detail-section { margin-top: 18px; }
+.qm-detail-section h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--qm-muted); }
+.qm-detail-remarks { margin: 0; font-size: 13px; color: var(--qm-text-2); white-space: pre-wrap; }
+.qm-history-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.qm-history-list li {
+  display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center;
+  padding: 9px 12px; border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm);
+  background: var(--qm-surface-2); font-size: 12.5px;
+}
+.qm-history-figures { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; color: var(--qm-muted); font-size: 11.5px; }
+.qm-audit-note { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--qm-indigo); background: var(--qm-surface-2); border-radius: 6px; font-size: 11.5px; color: var(--qm-muted); display: flex; flex-direction: column; gap: 2px; }
+.qm-audit-note strong { color: var(--qm-text-2); }
+
+/* ---- Defect library ---- */
+.qm-category-strip {
+  display: grid; gap: 10px; margin-bottom: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.qm-category-card {
+  display: flex; align-items: center; gap: 8px; text-align: left;
+  background: var(--qm-surface); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius); padding: 10px 12px; cursor: pointer;
+  font: inherit; font-size: 12px; color: var(--qm-text-2);
+  box-shadow: var(--qm-shadow-sm); transition: border-color 0.15s, transform 0.15s;
+}
+.qm-category-card:hover { border-color: var(--qm-border-strong); transform: translateY(-1px); }
+.qm-category-card strong { font-weight: 700; font-size: 12px; flex: 1; }
+.qm-category-count {
+  background: var(--qm-surface-3); color: var(--qm-text-2);
+  border-radius: var(--qm-radius-pill); padding: 1px 8px; font-size: 11px; font-weight: 800;
+}
+.qm-category-active { border-color: var(--qm-indigo); background: var(--qm-indigo-soft); }
+.qm-category-active .qm-category-count { background: var(--qm-indigo); color: #fff; }
+.qm-inline-toolbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.qm-progress-cell { display: flex; align-items: center; gap: 8px; min-width: 110px; }
+.qm-progress { flex: 1; height: 7px; background: var(--qm-surface-3); border-radius: var(--qm-radius-pill); overflow: hidden; }
+.qm-progress > div { height: 100%; background: var(--qm-indigo); border-radius: var(--qm-radius-pill); }
+
+/* ---- Reports ---- */
+.qm-reports { display: grid; gap: 18px; grid-template-columns: 300px minmax(0, 1fr); align-items: start; }
+@media (max-width: 980px) { .qm-reports { grid-template-columns: 1fr; } }
+.qm-report-list {
+  display: flex; flex-direction: column; gap: 4px;
+  background: var(--qm-surface); border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius); padding: 8px; box-shadow: var(--qm-shadow-sm);
+  /* Clears the pinned ☰ menu bar, so the report list never slides under it. */
+  position: sticky; top: calc(var(--app-menu-bar-height, 61px) + 12px);
+}
+.qm-report-item {
+  display: flex; gap: 10px; align-items: flex-start; text-align: left;
+  border: 0; background: transparent; border-radius: var(--qm-radius-sm);
+  padding: 10px 11px; cursor: pointer; font: inherit; color: var(--qm-text-2);
+}
+.qm-report-item:hover { background: var(--qm-surface-3); }
+.qm-report-item strong { display: block; font-size: 12.5px; font-weight: 700; }
+.qm-report-item small { display: block; font-size: 11px; color: var(--qm-muted); line-height: 1.45; margin-top: 2px; }
+.qm-report-item-active { background: var(--qm-indigo-soft); color: var(--qm-indigo); }
+.qm-report-item-active small { color: var(--qm-indigo); opacity: 0.85; }
+.qm-report-icon { font-size: 15px; line-height: 1.4; }
+.qm-report-kpis {
+  display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  margin-bottom: 14px;
+}
+.qm-report-kpis > div { background: var(--qm-surface-2); border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm); padding: 9px 11px; display: flex; flex-direction: column; gap: 2px; }
+.qm-report-kpis span { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--qm-muted); font-weight: 700; }
+.qm-report-kpis strong, .qm-report-kpis .qm-rate { font-size: 17px; font-weight: 800; }
+.qm-export-row { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ---- Alerts ---- */
+.qm-alert-groups { display: flex; flex-direction: column; gap: 18px; }
+.qm-alert-group-title { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+.qm-alert-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.qm-alert-card {
+  border: 1px solid var(--qm-border); border-left-width: 4px;
+  border-radius: var(--qm-radius-sm); padding: 11px 14px; background: var(--qm-surface-2);
+}
+.qm-alert-card strong { font-size: 13px; }
+.qm-alert-card p { margin: 4px 0 2px; font-size: 12.5px; color: var(--qm-muted); }
+.qm-alert-critical { border-left-color: var(--qm-danger); }
+.qm-alert-warning { border-left-color: var(--qm-warning); }
+
+/* ---- Settings ---- */
+.qm-fieldset { border: 1px solid var(--qm-border); border-radius: var(--qm-radius-sm); padding: 14px 16px 16px; margin: 0 0 14px; }
+.qm-fieldset legend { padding: 0 8px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--qm-muted); }
+.qm-fieldset:disabled { opacity: 0.75; }
+
+/* ---- States and notices ---- */
+.qm-state { padding: 44px 20px; text-align: center; color: var(--qm-muted); }
+.qm-state-icon { font-size: 34px; margin-bottom: 8px; }
+.qm-state h3 { margin: 0 0 6px; font-size: 15px; color: var(--qm-text); }
+.qm-state p { margin: 0 auto; max-width: 54ch; font-size: 12.5px; line-height: 1.6; }
+.qm-state .qm-btn { margin-top: 14px; }
+.qm-state-error h3 { color: var(--qm-danger); }
+.qm-spinner {
+  width: 28px; height: 28px; margin: 0 auto 12px;
+  border: 3px solid var(--qm-border); border-top-color: var(--qm-indigo);
+  border-radius: 50%; animation: qm-spin 0.8s linear infinite;
+}
+@keyframes qm-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .qm-spinner { animation: none; } }
+.qm-notice {
+  display: flex; align-items: center; gap: 10px;
+  padding: 11px 14px; margin-bottom: 14px;
+  border-radius: var(--qm-radius-sm); border: 1px solid var(--qm-border);
+  font-size: 12.5px;
+}
+.qm-notice-text { flex: 1; }
+.qm-notice-success { background: var(--qm-good-soft); border-color: color-mix(in srgb, var(--qm-good) 35%, transparent); color: var(--qm-good); }
+.qm-notice-error { background: var(--qm-danger-soft); border-color: color-mix(in srgb, var(--qm-danger) 35%, transparent); color: var(--qm-danger); }
+.qm-notice-info { background: var(--qm-info-soft); border-color: color-mix(in srgb, var(--qm-info) 35%, transparent); color: var(--qm-info); }
+.qm-notice-close { margin-left: auto; border: 0; background: transparent; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+
+/* ---- Responsive ---- */
+@media (max-width: 820px) {
+  .qm-page { padding: 14px 12px 48px; }
+  .qm-page-title { font-size: 21px; }
+  /* On a phone the bar wraps: the tabs scroll on their own row and the actions
+     sit under them, so neither is squeezed to an unusable width. */
+  .qm-sticky-head { flex-direction: column; align-items: stretch; gap: 8px; }
+  .qm-tabbar { flex: 1 1 auto; width: 100%; }
+  .qm-sticky-head .qm-head-actions { margin-left: 0; justify-content: flex-end; width: 100%; }
+  .qm-kpi-number { font-size: 23px; }
+  .qm-panel { padding: 14px; }
+  .qm-kpi-grid, .qm-module-kpis { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  .qm-page-head { align-items: flex-start; }
+  .qm-head-actions { width: 100%; }
+  .qm-sticky-head .qm-head-actions { width: auto; }
+  .qm-head-actions .qm-btn { flex: 1 1 auto; }
+  .qm-report-list { position: static; }
+  .qm-table-toolbar { flex-direction: column; align-items: stretch; }
+  .qm-table-columns { align-self: flex-end; }
+  .qm-modal { max-height: 96vh; }
+  .qm-modal-head, .qm-modal-body, .qm-modal-foot { padding-left: 14px; padding-right: 14px; }
+  .qm-bar-row { grid-template-columns: 18px minmax(60px, 92px) 1fr 46px; }
+  .qm-bar-meta { display: none; }
+}
+
+/* ============================================================
+   QUALITY SECTOR CARDS
+   The five sectors (Inline QC, End-Line QC, Final QC, Defect
+   Library, Rework) as clickable summary cards. They replace the
+   row of sub-menu buttons: a card shows the sector's figures and
+   is itself the way in.
+   ============================================================ */
+.qm-overview-section { margin-bottom: 20px; }
+.qm-overview-title {
+  margin: 0 0 10px; font-size: 12px; font-weight: 800;
+  text-transform: uppercase; letter-spacing: 0.06em; color: var(--qm-muted);
+}
+
+/* FIVE cards, so the grid is laid out for five rather than left to `auto-fit`.
+   `auto-fit` broke them 3 + 2, leaving the last card alone on its own row and
+   the row above it half empty.
+
+   The counts below are chosen so a row is never left with a single card:
+
+     wide      5 across
+     medium    3 + 2   (the last row is filled by the two widest cards)
+     narrow    2 + 2 + 1 — the odd card is allowed to span the full width, so it
+               reads as a deliberate full-width row rather than a leftover.
+     phone     1 per row
+
+   The spanning card is the LAST one, which is why the rule targets `:last-child`
+   rather than a fixed position: the order of the sectors is data, not layout. */
+.qm-sector-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 1400px) { .qm-sector-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 900px) {
+  .qm-sector-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* The fifth card fills the row instead of sitting alone in half of it. */
+  .qm-sector-grid > .qm-sector-card:last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .qm-sector-grid { grid-template-columns: minmax(0, 1fr); }
+  .qm-sector-grid > .qm-sector-card:last-child { grid-column: auto; }
+}
+
+/* The main dashboard's copy sits in a narrower column, so it goes to three
+   across sooner. Same rule: the odd card spans rather than sits alone. */
+.qm-sector-grid-compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) {
+  .qm-sector-grid-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .qm-sector-grid-compact > .qm-sector-card:last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .qm-sector-grid-compact { grid-template-columns: minmax(0, 1fr); }
+  .qm-sector-grid-compact > .qm-sector-card:last-child { grid-column: auto; }
+}
+
+.qm-sector-card {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 14px 16px; text-align: left;
+  background: var(--qm-surface);
+  border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius);
+  box-shadow: var(--qm-shadow-sm);
+  cursor: pointer; font: inherit; color: var(--qm-text);
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+  position: relative; overflow: hidden;
+}
+/* A tone rail on the left edge, so the five cards are told apart at a glance
+   without a second colour on the text. */
+.qm-sector-card::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--qm-muted);
+}
+.qm-sector-info::before { background: var(--qm-info); }
+.qm-sector-good::before { background: var(--qm-good); }
+.qm-sector-accent::before { background: var(--qm-accent); }
+.qm-sector-warning::before { background: var(--qm-warning); }
+.qm-sector-danger::before { background: var(--qm-danger); }
+
+.qm-sector-card:hover {
+  border-color: var(--qm-indigo);
+  box-shadow: var(--qm-shadow-lg);
+  transform: translateY(-1px);
+}
+.qm-sector-card:focus-visible { outline: 2px solid var(--qm-accent); outline-offset: 2px; }
+.qm-sector-active { border-color: var(--qm-indigo); }
+
+.qm-sector-head { display: flex; align-items: center; gap: 8px; }
+.qm-sector-icon { font-size: 15px; line-height: 1; }
+.qm-sector-title { font-size: 12.5px; font-weight: 750; color: var(--qm-text-2); }
+.qm-sector-arrow {
+  margin-left: auto; color: var(--qm-faint); font-size: 13px;
+  transition: color 0.15s, transform 0.15s;
+}
+.qm-sector-card:hover .qm-sector-arrow { color: var(--qm-indigo); transform: translateX(2px); }
+
+.qm-sector-value {
+  display: flex; align-items: baseline; gap: 5px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 24px; font-weight: 700; line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.qm-sector-unit { font-size: 11px; font-weight: 600; color: var(--qm-muted); font-family: inherit; }
+.qm-sector-caption { font-size: 11.5px; color: var(--qm-muted); }
+
+.qm-sector-stats {
+  display: flex; gap: 14px; flex-wrap: wrap;
+  margin-top: 4px; padding-top: 8px;
+  border-top: 1px solid var(--qm-border);
+}
+.qm-sector-stat { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.qm-sector-stat-label { font-size: 10px; color: var(--qm-faint); text-transform: uppercase; letter-spacing: 0.04em; }
+.qm-sector-stat-value {
+  font-size: 12px; font-weight: 700; color: var(--qm-text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px;
+}
+.qm-sector-stat-good { color: var(--qm-good); }
+.qm-sector-stat-warning { color: var(--qm-warning); }
+.qm-sector-stat-danger { color: var(--qm-danger); }
+
+/* ---- The header's own title / back control ---- */
+.qm-head-title {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 14px; font-weight: 800; color: var(--qm-text);
+  white-space: nowrap;
+}
+.qm-back-btn { white-space: nowrap; }
+
+@media (max-width: 620px) {
+  .qm-sector-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .qm-sector-card { padding: 12px; }
+  .qm-sector-value { font-size: 20px; }
+  .qm-sector-stats { gap: 10px; }
+}
+
+/* ============================================================================
+   THE SHARED QC COLOUR CARD (`components/quality/SharedQcPieces.jsx`)
+   ----------------------------------------------------------------------------
+   One card, one OK formula, one defect row — drawn identically on the Quality
+   Inspection dialog and on the QC Product Check form. The surface styles come
+   from that shared component file; what follows here adapts the card to THIS
+   module's light surface, and the selectors are wrapped in a plain class so the
+   card is not tied to either screen's page class.
+   ============================================================================ */
+.qm-page .qc-color-data {
+  background: var(--qm-surface-2);
+  border: 1px solid var(--qm-border);
+  border-radius: var(--qm-radius-sm);
+  box-shadow: none;
+}
+.qm-page .qc-color-data-head { border-bottom-color: var(--qm-border); }
+.qm-page .qc-color-data-name { color: var(--qm-indigo); }
+.qm-page .qc-color-data .qc-cell > span {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+  text-transform: uppercase; color: var(--qm-muted);
+}
+.qm-page .qc-color-data .qc-cell input {
+  background: var(--qm-surface);
+  border: 1px solid var(--qm-border-strong);
+  color: var(--qm-text);
+  border-radius: var(--qm-radius-sm);
+  padding: 9px 10px;
+}
+.qm-page .qc-color-data .qc-cell input:disabled { opacity: 0.85; }
+.qm-page .qc-color-data .qc-total input { background: var(--qm-surface-3); color: var(--qm-text); }
+.qm-page .qc-color-data .qc-ok input { border-color: color-mix(in srgb, #16a34a 45%, transparent); }
+.qm-page .qc-color-data .qc-alter input { border-color: color-mix(in srgb, #d97706 45%, transparent); }
+.qm-page .qc-color-data .qc-defect input { border-color: color-mix(in srgb, #dc2626 45%, transparent); }
+.qm-page .qc-color-data .qc-rework input { border-color: color-mix(in srgb, #7c3aed 45%, transparent); }
+.qm-page .qc-color-data .qc-color-metrics {
+  background: var(--qm-surface);
+  border: 1px solid var(--qm-border);
+}
+.qm-page .qc-color-data .qc-color-metric > span { color: var(--qm-muted); }
+.qm-page .qc-color-data .qc-color-metric > strong { color: var(--qm-text); }
+.qm-page .qc-color-data .qc-color-metric { border-top-color: var(--qm-border); }
+.qm-page .qc-color-data .qc-color-metric:first-child { border-top: 0; }
+/* The calculated strip under the cards (Total / Alter / Defect / Rework / OK). */
+.qm-page .qm-ok-grid .form-field > input[readonly] {
+  background: var(--qm-surface-3);
+  color: var(--qm-text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+/* The two QC rates, printed once beside the shared five figures. */
+.qc-rate-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+.qc-rate-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #263140;
+  border-radius: 8px;
+  background: #11161d;
+  font-size: 12px;
+  color: #93a4b8;
+}
+.qc-rate-chip strong { font-size: 14px; font-variant-numeric: tabular-nums; color: #e6e9ed; }
+/* ============================================================================
+   THE QC PRODUCT CHECK AS A DIALOG
+   ----------------------------------------------------------------------------
+   The Quality Control screen opens the SAME entry form the Daily Production tab
+   uses (`HourlyTimesheet` with `hostedAsDialog`). It is one full-size dialog with
+   the identical fields, colour cards and defect rows — nothing is re-styled or
+   re-implemented for the dialog, so the two entry points can never disagree.
+   ============================================================================ */
+.hourly-dialog-backdrop {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 24px 18px;
+  background: rgba(9, 14, 26, 0.62);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  overflow-y: auto;
+}
+.hourly-dialog {
+  position: relative;
+  width: 100%; max-width: 1180px;
+  background: #0e141b;
+  border: 1px solid #263140;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  animation: qm-pop 0.16s ease-out;
+}
+/* The dialog's form carries its own spacing, so the card frame is removed. */
+.hourly-dialog .dp-entry-card.hourly-form {
+  margin: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 20px 22px 22px;
+}
+.hourly-dialog-close {
+  position: absolute; top: 12px; right: 14px;
+  width: 32px; height: 32px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid #263140; border-radius: 8px;
+  background: #11161d; color: #93a4b8;
+  font-size: 18px; line-height: 1; cursor: pointer;
+}
+.hourly-dialog-close:hover { color: #e6e9ed; border-color: #3a4a5e; }
+/* Standalone (not hosted) the form is the card it always was. */
+.hourly-form-host-inner { display: contents; }
+@media (max-width: 760px) {
+  .hourly-dialog-backdrop { padding: 12px 8px; }
+  .hourly-dialog .dp-entry-card.hourly-form { padding: 16px 14px 18px; }
+}

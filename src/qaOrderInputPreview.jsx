@@ -4,6 +4,15 @@ import { BrowserRouter } from 'react-router-dom';
 import { DataContext } from './context/DataContext';
 import { AuthContext } from './context/AuthContext';
 import { RoleProvider } from './context/RoleContext';
+import { PermissionContext } from './context/PermissionContext';
+
+// QA-only: the preview routes render outside the real permission provider, which would
+// make every screen read-only and hide the form this preview exists to show.
+const QA_PERMISSIONS = {
+  loading: false, isSuperAdmin: true, isViewOnly: false,
+  can: () => true, canView: () => true, canCreate: () => true,
+  canEdit: () => true, canDelete: () => true, canUpload: () => true,
+};
 import OrderInputPage from './pages/OrderInputPage';
 
 export default function QaOrderInputPreview() {
@@ -15,6 +24,14 @@ export default function QaOrderInputPreview() {
   };
   const [data, setData] = useState({
     employees: ['Salma Khatun', 'Rina Akter'],
+    // Manpower Management directory — only the Supervisor grades are offered.
+    'employee-directory': [
+      { id: 1, name: 'Salma Khatun', designation: 'Supervisor', status: 'active' },
+      { id: 2, name: 'Rina Akter', designation: 'Supervisor', status: 'active' },
+      { id: 3, name: 'Md Robiul Islam', designation: 'Operator', status: 'active' },
+      { id: 4, name: 'Karim Uddin', designation: 'Helper', status: 'active' },
+      { id: 5, name: 'Nasrin Sultana', designation: 'Supervisor', status: 'inactive' },
+    ],
     'order-model': [
       {
         id: 1, buyer: 'H&M', order_no: 'PO-105', style: 'STY-1001', item: 'Basic Tee',
@@ -75,6 +92,7 @@ export default function QaOrderInputPreview() {
     <BrowserRouter>
       <AuthContext.Provider value={auth}>
         <DataContext.Provider value={value}>
+          <PermissionContext.Provider value={QA_PERMISSIONS}>
           <RoleProvider>
             <div className="app-content" style={{ padding: 20, background: '#0b0f14', minHeight: '100vh' }}>
               <OrderInputPage
@@ -83,6 +101,7 @@ export default function QaOrderInputPreview() {
               />
             </div>
           </RoleProvider>
+          </PermissionContext.Provider>
         </DataContext.Provider>
       </AuthContext.Provider>
     </BrowserRouter>

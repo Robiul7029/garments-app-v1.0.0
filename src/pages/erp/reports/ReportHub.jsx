@@ -4,12 +4,19 @@ import { BarChartCard, formatNumber } from '../../../components/erp/Charts';
 import { downloadCSV } from '../../../utils/csv';
 import { toNumber, toDateKey, summariseProductionDay, summariseEndLineQc } from '../../../utils/erpCalculations';
 import { useErpSources, useErpOverview, useToday } from '../../../components/erp/useErpOverview';
+import { filterRowsByDateRange } from '../../../config/reportDateRange';
+import { runPrintJob } from '../../../utils/printPageSize';
+import EmailReportModal from './EmailReportModal';
+import AttendanceReport from '../../AttendanceReport';
+import './ReportHub.css';
 
 /**
  * ROBIUL GARMENTS ERP — Reports hub.
  *
- * Four reports over the live data — Production, Quality, Orders, Stock — each a
- * roll-up that can be read on screen and exported as CSV.
+ * Five reports over the live data — Production, Quality, Orders, Stock and the
+ * Attendance Report (moved here from the Attendance sub-menu). The first four are
+ * roll-ups that can be read on screen and exported as CSV; the attendance tab
+ * renders the full report screen (date range, worker summary, printable register).
  *
  * Every figure is computed by the same helpers the dashboards use, so a number
  * exported here matches the number on the screen it came from. A report that
@@ -20,26 +27,42 @@ import { useErpSources, useErpOverview, useToday } from '../../../components/erp
  * manager carries into a morning meeting, and "how did we do on Tuesday" is the
  * question it has to answer.
  *
- * NOTE — this is a working first cut. Still missing: a picked date range (each
- * report covers the window the live subscriptions hold), a printable layout,
- * and the TNA / costing reports, which depend on modules not yet built.
+ * The production and quality reports can be narrowed to a date range; order rows
+ * can be narrowed by due date. Stock is a current position, so it is not date-filtered.
  */
 
+// The company name used across the app (Header and the attendance register both use it), so
+// the emailed report is branded the same as the sheets printed from this installation.
+const FACTORY_NAME = 'ART BOUTIQUE SRL';
+
+const ATTENDANCE_KEY = 'attendance';
 const REPORTS = [
   { key: 'production', label: 'Production', icon: '🏭' },
   { key: 'quality', label: 'Quality', icon: '🔍' },
   { key: 'orders', label: 'Orders', icon: '📑' },
   { key: 'stock', label: 'Stock', icon: '🏬' },
+  // Attendance Report moved here from the Attendance sub-menu. It is one of the
+  // Reports now, so it sits in the same tab bar rather than behind a second
+  // sidebar entry — the Reports entry in the drawer stays a single destination.
+  { key: ATTENDANCE_KEY, label: 'Attendance Report', icon: '📊' },
 ];
 
-export default function ReportHub() {
+export default function ReportHub({ initialReport = 'report-hub' } = {}) {
   const today = useToday();
   const { loading, error } = useErpSources();
+
+  // The Attendance Report is a TAB of this screen, not a report built from the ERP
+  // sources. Rendering it must not wait on those sources: gated behind them it
+  // stayed on "Loading reports…" forever whenever the ERP data never settled, which
+  // is exactly the screen the Reports menu entry has to open reliably.
+  if (initialReport === ATTENDANCE_KEY) return <AttendanceReport />;
 
   if (loading) return <LoadingState label="Loading reports…" rows={4} />;
   if (error) return <ErrorState message={error} />;
 
-  return <ReportHubBody today={today} />;
+  // `initialReport` opens the hub on a named tab: the old /reports/attendance-report
+  // bookmark lands on the Attendance Report tab rather than on Production.
+  return <ReportHubBody today={today} initialReport={initialReport} />;
 }
 
 /**
@@ -47,10 +70,18 @@ export default function ReportHub() {
  * The hook itself is not conditional — React would reject that — and the gate
  * means the reports never render against a half-filled cache.
  */
-function ReportHubBody({ today }) {
+function ReportHubBody({ today, initialReport = 'production' }) {
   const data = useErpOverview(today);
-  const [report, setReport] = useState('production');
+  // An unknown or missing tab key falls back to Production, so a stale bookmark
+  // never lands on an empty panel.
+  const [report, setReport] = useState(
+    REPORTS.some((r) => r.key === initialReport) ? initialReport : 'production',
+  );
   const [note, setNote] = useState(null);
+  // The email preview dialog: opened by "Send Email", closed without sending from it.
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
 
   /** Production rolled up per day, newest first. */
   const productionRows = useMemo(() => {
@@ -227,15 +258,68 @@ function ReportHubBody({ today }) {
     },
   };
 
-  const active = definitions[report];
+  const active = definitions[report] || definitions.production;
+  const supportsDateRange = report === 'production' || report === 'quality' || report === 'orders';
+  const rangeError = Boolean(fromDate && toDate && fromDate > toDate);
+  const reportRows = useMemo(() => {
+    if (!supportsDateRange) return active.rows;
+    const dateField = report === 'orders' ? 'due' : 'date';
+    return filterRowsByDateRange(active.rows, { from: fromDate, to: toDate, field: dateField });
+  }, [active.rows, supportsDateRange, rangeError, report, fromDate, toDate]);
+
+  const reportStats = useMemo(() => {
+    if (report === 'production') {
+      return [
+        ['Days recorded', formatNumber(reportRows.length)],
+        ['Total produced', formatNumber(reportRows.reduce((sum, row) => sum + row.actual, 0))],
+        ['Avg achievement', reportRows.length
+          ? `${(reportRows.reduce((sum, row) => sum + row.achievement, 0) / reportRows.length).toFixed(1)}%`
+          : '—'],
+      ];
+    }
+    if (report === 'quality') {
+      return [
+        ['Days recorded', formatNumber(reportRows.length)],
+        ['Total checked', formatNumber(reportRows.reduce((sum, row) => sum + row.checked, 0))],
+        ['Avg DHU', reportRows.length
+          ? (reportRows.reduce((sum, row) => sum + row.dhu, 0) / reportRows.length).toFixed(2)
+          : '—'],
+      ];
+    }
+    if (report === 'orders') {
+      return [
+        ['Purchase orders', formatNumber(reportRows.length)],
+        ['Total quantity', formatNumber(reportRows.reduce((sum, row) => sum + row.totalQty, 0))],
+        ['Overdue', formatNumber(reportRows.filter((row) => typeof row.daysLeft === 'number' && row.daysLeft < 0).length)],
+      ];
+    }
+    return active.stats;
+  }, [active.stats, report, reportRows]);
+
+  const reportChart = useMemo(() => {
+    if (!active.chart) return null;
+    const chartRows = [...reportRows].reverse().slice(-10);
+    return {
+      ...active.chart,
+      data: chartRows.map((row) => report === 'production'
+        ? { id: row.date, label: row.date.slice(5), actual: row.actual, target: row.target }
+        : { id: row.date, label: row.date.slice(5), reject: row.reject, rework: row.rework }),
+    };
+  }, [active.chart, report, reportRows]);
+
+  // Attendance Report is a whole screen of its own (date range, worker summary,
+  // printable register). It renders as the fifth panel of this report screen, so the
+  // Reports drawer entry stays one destination. The CSV button and the roll-up
+  // tables below belong to the other four reports.
+  const attendanceTab = report === ATTENDANCE_KEY;
 
   function onExport() {
-    if (active.rows.length === 0) {
+    if (attendanceTab || reportRows.length === 0 || rangeError) {
       setNote({ kind: 'error', message: 'There is nothing to export for this report yet.' });
       return;
     }
-    downloadCSV(`erp-${report}-${today}.csv`, active.rows, active.columns);
-    setNote({ kind: 'success', message: `Exported ${active.rows.length} rows to CSV.` });
+    downloadCSV(`erp-${report}-${fromDate || 'all'}-to-${toDate || 'all'}.csv`, reportRows, active.columns);
+    setNote({ kind: 'success', message: `Exported ${reportRows.length} rows to CSV.` });
   }
 
   return (
@@ -243,13 +327,32 @@ function ReportHubBody({ today }) {
       <header className="erp-page-header">
         <div>
           <h1 className="erp-page-title">📄 Reports</h1>
-          <p className="erp-page-description">{active.description}</p>
+          <p className="erp-page-description">
+            {attendanceTab
+              ? 'Daily logs, worker summaries and the printable attendance register.'
+              : active.description}
+          </p>
         </div>
-        <div className="erp-page-actions">
-          <button className="btn btn-primary" onClick={onExport} disabled={active.rows.length === 0}>
-            ⬇ Export CSV
-          </button>
-        </div>
+        {!attendanceTab && (
+          <div className="erp-page-actions">
+            {/* Opens the preview first: the report is read and confirmed before anything
+                is dispatched. The modal sends through the same pipeline as the daily report. */}
+            <button className="btn btn-outline" onClick={() => setEmailOpen(true)}>
+              ✉️ Send Email
+            </button>
+            {/* The roll-up tables run to nine columns, so they are printed LANDSCAPE. The
+                page size is applied for this one job only, never left in the stylesheet. */}
+            <button
+              className="btn btn-outline"
+              onClick={() => runPrintJob({ bodyClass: 'print-landscape', scope: 'bulk' })}
+            >
+              Print report
+            </button>
+            <button className="btn btn-primary" onClick={onExport} disabled={reportRows.length === 0 || rangeError}>
+              ⬇ Export CSV
+            </button>
+          </div>
+        )}
       </header>
 
       {note && <Notice kind={note.kind} onDismiss={() => setNote(null)}>{note.message}</Notice>}
@@ -270,28 +373,59 @@ function ReportHubBody({ today }) {
         </div>
       </div>
 
+      {emailOpen && (
+        <EmailReportModal
+          overview={data}
+          factoryName={FACTORY_NAME}
+          onClose={() => setEmailOpen(false)}
+        />
+      )}
+
+      {attendanceTab && <AttendanceReport />}
+
+      {!attendanceTab && (
+        <>
+      {supportsDateRange && (
+        <div className="erp-filter-bar report-date-range">
+          <label className="form-field">
+            <span>{report === 'orders' ? 'Due date from' : 'Date from'}</span>
+            <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+          </label>
+          <label className="form-field">
+            <span>{report === 'orders' ? 'Due date to' : 'Date to'}</span>
+            <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+          </label>
+          {(fromDate || toDate) && (
+            <button className="btn btn-outline btn-sm" onClick={() => { setFromDate(''); setToDate(''); }}>
+              Clear dates
+            </button>
+          )}
+          <span className="report-range-note">Filters the records currently loaded by the ERP.</span>
+        </div>
+      )}
+      {rangeError && <Notice kind="error">The start date must be on or before the end date.</Notice>}
       <div className="erp-stat-grid">
-        {active.stats.map(([label, value]) => (
+        {reportStats.map(([label, value]) => (
           <StatCard key={label} label={label} value={value} />
         ))}
       </div>
 
-      {active.chart && active.chart.data.length > 0 && (
+      {reportChart && reportChart.data.length > 0 && (
         <BarChartCard
-          title={active.chart.title}
+          title={reportChart.title}
           icon={active.icon}
-          data={active.chart.data}
-          series={active.chart.series}
+          data={reportChart.data}
+          series={reportChart.series}
         />
       )}
 
       <section className="erp-panel">
         <h2 className="erp-panel-title">
           {active.icon} {REPORTS.find((r) => r.key === report).label} detail
-          <span className="erp-panel-sub">{formatNumber(active.rows.length)} rows</span>
+          <span className="erp-panel-sub">{formatNumber(reportRows.length)} rows</span>
         </h2>
 
-        {active.rows.length === 0 ? (
+        {reportRows.length === 0 ? (
           <EmptyState icon={active.icon} title={active.empty[0]} message={active.empty[1]} />
         ) : (
           <>
@@ -303,7 +437,7 @@ function ReportHubBody({ today }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {active.rows.slice(0, 100).map((row, i) => (
+                  {reportRows.map((row, i) => (
                     <tr key={row.id ?? row.date ?? row.poNo ?? i}>
                       {active.columns.map((c) => (
                         <td key={c.name} className="erp-mono">{cell(row[c.name])}</td>
@@ -313,14 +447,11 @@ function ReportHubBody({ today }) {
                 </tbody>
               </table>
             </div>
-            {active.rows.length > 100 && (
-              <p className="erp-panel-foot">
-                Showing the first 100 of {formatNumber(active.rows.length)} rows — export the CSV for the full report.
-              </p>
-            )}
           </>
         )}
       </section>
+        </>
+      )}
     </>
   );
 }

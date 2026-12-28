@@ -127,6 +127,17 @@ describe('the overall summary with QC', () => {
     expect(after.qc.checks).toBe(1);
   });
 
+  it('drops the deleted check from both QC summary metrics on the next live update', () => {
+    const before = summariseDay([HOURLY()], '2026-10-17', [QC()]);
+    const after = summariseDay([HOURLY()], '2026-10-17', []);
+
+    expect(before.qc.checks).toBe(1);
+    expect(before.qc.checked).toBe(337);
+    expect(after.qc.checks).toBe(0);
+    expect(after.qc.checked).toBe(0);
+    expect(after.qc.defect).toBe(0);
+  });
+
   it('keeps the headline bar and the summary tab in step', () => {
     // dayHeadline delegates to summariseDay, so the two cannot disagree.
     const headline = dayHeadline([HOURLY()], '2026-10-17');
@@ -158,13 +169,18 @@ describe('the QC record the unified form writes', () => {
   it('is summarised correctly when round-tripped through the aggregator', () => {
     // The exact path a save takes: the form builds the record, the summary reads
     // it back. If these two ever disagree the card would show the wrong figure.
+    // The two-box form's own path: Total Checked and Alter / Defect. The OK count is
+    // derived, so the summary's defect figure must be the WHOLE second box rather than
+    // the empty reject bucket.
     const record = buildQcRecord({
       date: '2026-10-17', line_no: 'Line-03', process: 'Collar Attach',
-      ok_pcs: 300, alter_pcs: 25, defect_pcs: 12,
+      total_checked: 337, alter_defect_pcs: 37,
     });
+    expect(record.ok_pcs).toBe(300);
+    expect(record.alter_defect_pcs).toBe(37);
     const qc = summariseQcDay([record], '2026-10-17');
     expect(qc.checked).toBe(record.total_checked);
-    expect(qc.defect).toBe(record.defect_pcs);
+    expect(qc.defect).toBe(37);
   });
 
   it('agrees with the pure total calculator', () => {

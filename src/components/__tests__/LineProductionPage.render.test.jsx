@@ -1,10 +1,11 @@
 import React from 'react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DataContext } from '../../context/DataContext';
 import { AuthContext } from '../../context/AuthContext';
 import LineProductionPage from '../LineProductionPage';
 import { menu, navigableTargets } from '../../config/menuConfig';
+
 
 /**
  * Line Production — the page, its table, and its place in the sidebar.
@@ -23,6 +24,25 @@ import { menu, navigableTargets } from '../../config/menuConfig';
  */
 
 const DAY = '2026-10-17';
+
+/**
+ * PIN THE CLOCK TO THE FIXTURE'S DAY.
+ *
+ * `LineProductionPage` opens on TODAY, and reads that day's month collection
+ * (`line-output-YYYY-MM`). The fixtures below are October 2026 rows, so on any other
+ * date the page loaded a different month, found nothing, and every assertion here
+ * failed — the suite passed only while the machine's clock happened to be in October
+ * 2026. Pinning the system time makes the test inspect the data it declares, whatever
+ * the real date is.
+ */
+beforeAll(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-10-17T09:00:00Z'));
+});
+
+afterAll(() => {
+  vi.useRealTimers();
+});
 const SUBMITTED = {
   id: 'LO-1', date: DAY, line_no: 'Line-03', order_no: 'PO-105', style: 'STY-1001',
   supervisor: 'Md Robiul Islam', achievement: 1200, dailyTarget: 1200, achievementPercent: 100,
@@ -63,8 +83,8 @@ function render({ isAdmin = true, rows = [SUBMITTED, CALCULATED], orders = ORDER
 }
 
 describe('the Line Production page', () => {
-  it('titles itself "Line Production"', () => {
-    expect(render()).toContain('Line Production');
+  it('does not repeat the page title inside the content', () => {
+    expect(render()).not.toContain('🏭 Line Production');
   });
 
   it('carries the column headers the brief names, in English', () => {
@@ -98,6 +118,18 @@ describe('the Line Production page', () => {
     const html = render();
     expect(html).toContain('Search line, order, buyer or product…');
     expect(html).toContain('aria-label="Search line production"');
+  });
+
+  it('offers production filters for line, buyer, style, PO, style and supervisor', () => {
+    const html = render();
+    [
+      'Filter by production line',
+      'Filter by buyer',
+      'Filter by style',
+      'Filter by purchase order number',
+      'Filter by style',
+      'Filter by supervisor',
+    ].forEach((label) => expect(html).toContain(`aria-label="${label}"`));
   });
 
   it('shows a submitted line and a calculated one', () => {

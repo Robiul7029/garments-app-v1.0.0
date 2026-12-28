@@ -440,6 +440,113 @@ async function releaseUniqueKeys(collection, docId, values) {
 // ---- Writes ----------------------------------------------------------------
 
 /**
+ * Saves one complete daily cutting report as a single atomic Firestore write.
+ * The report contains its process rows and tomorrow plan, so a failed submission
+ * can never leave only half of the paper report in storage.
+ */
+export async function saveCuttingDailyReport(id, values, {
+  actor = 'unknown',
+  createOnly = false,
+  expectedStatus = '',
+} = {}) {
+  if (!id) throw new ErpError('A report id is required.', { code: 'bad-argument' });
+  const check = validateRecord(C.CUTTING_DAILY_REPORTS, values, { actor });
+  if (!check.valid) {
+    const field = Object.keys(check.errors)[0];
+    const error = new ErpError(check.errors[field], { code: 'validation', field });
+    error.errors = check.errors;
+    throw error;
+  }
+
+  const ref = fsDoc(db, C.CUTTING_DAILY_REPORTS, id);
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const existing = snap.exists() ? snap.data() : null;
+      if (createOnly && existing) {
+        throw new ErpError('A cutting report already exists for this date and factory.', {
+          code: 'duplicate',
+        });
+      }
+      if (!createOnly && !existing) {
+        throw new ErpError('That cutting report no longer exists.', { code: 'not-found' });
+      }
+      if (existing?.status === 'Approved') {
+        throw new ErpError('Approved reports are locked. Create an authorized revision instead.', {
+          code: 'approved-locked',
+        });
+      }
+      if (expectedStatus && existing?.status !== expectedStatus) {
+        throw new ErpError('The report changed while you were editing. Reload it before saving.', {
+          code: 'conflict',
+        });
+      }
+
+      const payload = applyDefaults(C.CUTTING_DAILY_REPORTS, values);
+      payload.createdAt = existing?.createdAt || serverTimestamp();
+      payload.createdBy = existing?.createdBy || actor;
+      payload.updatedAt = serverTimestamp();
+      payload.updatedBy = actor;
+      tx.set(ref, payload);
+      return { id, ...values, createdBy: payload.createdBy, updatedBy: actor };
+    });
+  } catch (error) {
+    if (error instanceof ErpError) throw error;
+    throw ErpError.from(error, 'Could not save this cutting report.');
+  }
+}
+
+/** Performs a race-safe Submitted → Approved / Rejected transition. */
+export async function decideCuttingDailyReport(id, decision, {
+  actor = 'unknown',
+  actorUid = '',
+  reason = '',
+} = {}) {
+  if (!id || !['Approved', 'Rejected'].includes(decision)) {
+    throw new ErpError('Choose an approval decision for a valid report.', { code: 'bad-argument' });
+  }
+  if (decision === 'Rejected' && !String(reason).trim()) {
+    throw new ErpError('A rejection reason is required.', { code: 'validation', field: 'reason' });
+  }
+
+  const ref = fsDoc(db, C.CUTTING_DAILY_REPORTS, id);
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new ErpError('That cutting report no longer exists.', { code: 'not-found' });
+      const existing = snap.data();
+      if (existing.status !== 'Submitted') {
+        throw new ErpError('Only submitted reports can be approved or rejected.', { code: 'conflict' });
+      }
+
+      const decidedAt = new Date().toISOString();
+      const history = Array.isArray(existing.approvalHistory) ? existing.approvalHistory : [];
+      const update = {
+        status: decision,
+        approvalStatus: decision,
+        rejectionReason: decision === 'Rejected' ? String(reason).trim() : '',
+        approvedBy: decision === 'Approved' ? actor : '',
+        approvedAt: decision === 'Approved' ? decidedAt : '',
+        approvalHistory: [...history, {
+          status: decision,
+          actor,
+          actorUid,
+          at: decidedAt,
+          reason: decision === 'Rejected' ? String(reason).trim() : '',
+        }],
+        updatedAt: serverTimestamp(),
+        updatedBy: actor,
+      };
+      tx.update(ref, update);
+      return { id, ...existing, ...update };
+    });
+  } catch (error) {
+    if (error instanceof ErpError) throw error;
+    throw ErpError.from(error, 'Could not update the cutting report approval.');
+  }
+}
+
+/**
  * Creates a document.
  *
  * @param {string} collection

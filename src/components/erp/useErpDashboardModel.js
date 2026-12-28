@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { toNumber, toDateKey, summariseProductionDay } from '../../utils/erpCalculations';
 import { rowOutput, rowHourlyTarget, rowWorkingHours } from '../../config/productionAggregation';
 import { summariseStock } from '../../utils/erpDashboard';
+import { finishingCompletionPercent } from '../../config/finishingProduction';
 import { useErpOverview } from './useErpOverview';
 
 /**
@@ -33,7 +34,7 @@ export function useErpDashboardModel(today) {
   // through untouched, so destructuring them here would just be dead bindings.
   const {
     lines, todayProduction, totals, linePerformance, orderRows, stock,
-    quality, manpower, liveCounts, dailyProduction,
+    quality, manpower, liveCounts, dailyProduction, finishingRows, orderMasters,
   } = base;
 
   /**
@@ -79,6 +80,11 @@ export function useErpDashboardModel(today) {
     });
   }, [linePerformance, todayProduction, lines]);
 
+  const actualFinishingProgress = useMemo(
+    () => finishingCompletionPercent(finishingRows, orderMasters),
+    [finishingRows, orderMasters],
+  );
+
   /**
    * Production rows shaped exactly like the standalone design's table — plus the
    * five pad rows it always drew, so the panel keeps its fixed height instead of
@@ -106,22 +112,21 @@ export function useErpDashboardModel(today) {
    * Production flow — how far each stage has progressed, 0–100.
    *
    * Sewing is real: it is today's achievement, the figure the rest of the app
-   * already trusts. Cutting, finishing, packing and shipment have no live
-   * collection on this deployment yet, so they are derived from sewing's
-   * progress through the process rather than invented — each stage lags the one
-   * before it, which is the real factory shape. When those modules land they
-   * replace the derived figures here and nothing else changes.
+   * already trusts. Finishing uses its live completed quantity against the
+   * order book whenever those records exist. Cutting, packing and shipment
+   * retain the existing sewing-based estimates because they have no live
+   * collection on this deployment.
    */
   const flow = useMemo(() => {
     const sewing = Math.max(0, Math.min(100, Number(totals.achievement) || 0));
     return [
       { stage: 'Cutting', value: Math.max(0, Math.min(100, Math.round(sewing * 1.28))) },
       { stage: 'Sewing', value: Math.round(sewing) },
-      { stage: 'Finishing', value: Math.max(0, Math.round(sewing * 0.86)) },
+      { stage: 'Finishing', value: actualFinishingProgress ?? Math.max(0, Math.round(sewing * 0.86)) },
       { stage: 'Packing', value: Math.max(0, Math.round(sewing * 0.7)) },
       { stage: 'Shipment', value: Math.max(0, Math.round(sewing * 0.52)) },
     ];
-  }, [totals.achievement]);
+  }, [totals.achievement, actualFinishingProgress]);
 
   /**
    * Orders shaped like the design's order table: buyer, style, PO, colour, qty,

@@ -1,505 +1,568 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useErpData } from '../../../context/ErpDataContext';
-import { C } from '../../../config/erpSchema';
-import { MODULE } from '../../../config/erpRoles';
-import {
-  EmptyState, ErrorState, LoadingState, Notice, StatCard, StatusBadge, ValidationSummary,
-} from '../../../components/erp/Primitives';
+import { usePermissions } from '../../../context/PermissionContext';
+import { MODULE, ACTION } from '../../../config/erpRoles';
 import { formatNumber } from '../../../components/erp/Charts';
-import {
-  buildCuttingEntry, cuttingDayKey, todayKey, validateCuttingEntry,
-} from '../../../config/cuttingProduction';
-import { orderValue, splitValues } from '../../../config/orderWorkflow';
+import { ErrorState, LoadingState, Notice, StatusBadge } from '../../../components/erp/Primitives';
 import { useCuttingProduction } from '../../../hooks/useCuttingProduction';
+import {
+  CUTTING_PROCESSES,
+  blankCuttingReport,
+  blankPlanRow,
+  blankProcessRow,
+  buildCuttingOrderOptions,
+  dateReportId,
+  fromCuttingRecord,
+  openingBalanceFor,
+  processName,
+  quantity,
+  readySummary,
+  refreshProcessRow,
+  savedEntries,
+  toCuttingRecord,
+  validateCuttingReport,
+  withLegacyCuttingEntries,
+} from '../../../config/cuttingManagement';
+import './CuttingManagement.css';
 
-/**
- * ROBIUL GARMENTS ERP — Cutting Department → Cutting Entry.
- *
- * The form a cutting supervisor fills in for one LAY/TABLE cut. It is the INPUT
- * side of the cutting balance: everything the Cutting Report shows is the sum of
- * what is recorded here.
- *
- * ORDER SELECTION & AUTO-FILL
- * ---------------------------
- * Choosing an Order No pulls Buyer, Style No, Color, Size Range and PO Qty from
- * the order master and fills them in read-only. They are still WRITTEN onto the
- * entry (see `buildCuttingEntry`) rather than only referenced, because the cutting
- * book has to print and export without a join, and an order amended next week must
- * not silently rewrite what was actually cut against it today.
- *
- * The order field is a datalist rather than a closed dropdown: the order master may
- * not be populated on a fresh deployment, and a supervisor must never be blocked by
- * master data that does not exist. A free-typed order number still saves — it just
- * fills nothing in.
- *
- * ENTRY INPUTS
- * ------------
- * Lay / Table No, Marker Length, Fabric Consumed (with a Yards / Meters unit),
- * Total Cut Quantity and Remarks — the brief's fields, all present.
- *
- * A save goes through ErpDataContext, which checks the permission, validates the
- * document against the schema, writes to Firestore and audits the change, so this
- * screen cannot forget any of those four steps.
- */
+function localDate(date = new Date()) {
+  const offset = date.getTimezoneOffset();
+  return new Date(date.getTime() - offset * 60_000).toISOString().slice(0, 10);
+}
 
-const BLANK = {
-  date: '',
-  order_no: '',
-  buyer: '',
-  style: '',
-  color: '',
-  sizeRange: '',
-  poQty: '',
-  layNo: '',
-  markerLength: '',
-  fabricConsumed: '',
-  fabricUnit: 'Yards',
-  cutQty: '',
-  issuedQty: '',
-  supervisor: '',
-  remarks: '',
-};
+function tomorrow(date) {
+  const next = new Date(`${date}T12:00:00`);
+  next.setDate(next.getDate() + 1);
+  return localDate(next);
+}
 
-/** The five order fields the form auto-fills, and how to read each off an order. */
-const AUTO_FILL = [
-  { name: 'buyer', read: (order) => orderValue(order, 'buyer') || order.buyer || '' },
-  { name: 'style', read: (order) => orderValue(order, 'style') || order.style || order.styleNo || '' },
-  {
-    name: 'color',
-    // An order may carry several colours; the cutting form records the one this
-    // lay is for, so the list is joined into the field and the supervisor trims it.
-    read: (order) => splitValues(order.color ?? order.colors).join(', '),
-  },
-  {
-    name: 'sizeRange',
-    read: (order) => splitValues(order.size_range ?? order.sizeRange ?? order.sizes).join(', '),
-  },
-  { name: 'poQty', read: (order) => orderValue(order, 'qty') || order.qty || order.poQty || '' },
-];
+function orderLabel(order) {
+  return `${order.style || 'No Style'}${order.orderNo ? ` — ${order.orderNo}` : ''}${order.poNo && order.poNo !== order.orderNo ? ` · ${order.poNo}` : ''}`;
+}
 
 export default function CuttingEntry() {
   const erp = useErpData();
-  const { orders, entries, loading, error, allRows, canWrite } = useCuttingProduction();
-
-  const [form, setForm] = useState(() => ({ ...BLANK, date: todayKey() }));
-  const [errors, setErrors] = useState({});
+  const permissions = usePermissions();
+  const {
+    legacyOrders, orders, purchaseOrders, poLines, styles, colors, buyers, dailyReports, entries,
+    loading, error,
+  } = useCuttingProduction();
+  const canCreate = permissions.can(MODULE.PRODUCTION_CUTTING, ACTION.CREATE);
+  const canEdit = permissions.can(MODULE.PRODUCTION_CUTTING, ACTION.EDIT);
+  const canOverride = permissions.can(MODULE.PRODUCTION_CUTTING, ACTION.APPROVE);
+  const [form, setForm] = useState(() => blankCuttingReport(localDate(), permissions.actorName));
+  const [editingId, setEditingId] = useState('');
+  const [errors, setErrors] = useState([]);
   const [notice, setNotice] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  // The order the form is currently keyed on, so the auto-filled fields can be
-  // marked as coming from the master rather than typed by hand.
-  const [linkedOrderId, setLinkedOrderId] = useState('');
+  const orderOptions = useMemo(() => buildCuttingOrderOptions({
+    orders, legacyOrders, purchaseOrders, poLines, styles, buyers, colors,
+  }), [orders, legacyOrders, purchaseOrders, poLines, styles, buyers, colors]);
+  const ordersByKey = useMemo(() => new Map(orderOptions.map((order) => [order.key, order])), [orderOptions]);
+  const history = useMemo(
+    () => savedEntries(
+      withLegacyCuttingEntries(dailyReports, entries),
+      editingId || form.revisionOf,
+    ),
+    [dailyReports, entries, editingId, form.revisionOf],
+  );
+  const readyRows = useMemo(
+    () => readySummary(withLegacyCuttingEntries(dailyReports, entries)),
+    [dailyReports, entries],
+  );
+  const editingReport = dailyReports.find((report) => report.id === editingId);
+  const readOnly = editingReport?.status === 'Approved';
 
-  const orderChoices = useMemo(() => {
-    const seen = new Map();
-    orders.forEach((o) => {
-      const no = String(o.order_no || o.orderNo || '').trim();
-      if (no) seen.set(no, o);
+  function applyResultRows(rows) {
+    let earlierRows = [];
+    const refreshed = rows.map((row) => {
+      const option = ordersByKey.get(row.orderOptionKey);
+      const calculated = refreshProcessRow(row, history, earlierRows, option);
+      if (calculated.orderNo && calculated.batchId && quantity(calculated.completedQty) > 0) {
+        earlierRows = [...earlierRows, {
+          ...calculated,
+          process: processName(calculated.process),
+          completedQty: quantity(calculated.completedQty),
+        }];
+      }
+      return calculated;
     });
-    // An order already cut against stays offered even if the master lost it, so a
-    // second lay of a known order does not require re-typing the whole record.
-    allRows.forEach((r) => {
-      if (r.order_no && !seen.has(r.order_no)) seen.set(r.order_no, null);
-    });
-    return [...seen.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  }, [orders, allRows]);
-
-  function set(field, value) {
-    setForm((f) => ({ ...f, [field]: value }));
-    // Clear the field's own error as soon as it is edited, so the message cannot
-    // linger over a field the user has already corrected.
-    setErrors((e) => (e[field] ? { ...e, [field]: undefined } : e));
+    setForm((current) => ({ ...current, results: refreshed }));
+    setErrors([]);
   }
 
-  /**
-   * Selecting an Order No fills Buyer, Style No, Color, Size Range and PO Qty.
-   *
-   * Everything else the supervisor has already typed is left alone: changing the
-   * order mid-entry must not wipe the lay number or the quantities. The five
-   * auto-filled fields are overwritten, because that is what "pull the order"
-   * means — leaving a stale buyer next to a new order number is worse than
-   * replacing it.
-   */
-  function selectOrder(orderNo) {
-    const clean = String(orderNo || '').trim();
-    const order = orders.find((o) => String(o.order_no || o.orderNo || '').trim() === clean) || null;
-    setForm((f) => {
-      const next = { ...f, order_no: orderNo };
-      AUTO_FILL.forEach(({ name, read }) => {
-        next[name] = order ? String(read(order) ?? '') : (name === 'buyer' ? f.buyer : '');
-      });
-      return next;
-    });
-    setLinkedOrderId(order?.id || '');
-    setErrors((e) => ({ ...e, order_no: undefined }));
+  function setHeader(name, value) {
+    setForm((current) => ({ ...current, [name]: value }));
   }
 
-  async function submit(event) {
-    event.preventDefault();
-    if (!canWrite) return;
+  function setResult(index, patch) {
+    const next = form.results.map((row, rowIndex) => (
+      rowIndex === index ? { ...row, ...patch } : row
+    ));
+    applyResultRows(next);
+  }
 
-    const found = validateCuttingEntry(form);
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      setNotice({ kind: 'error', text: 'Please complete the required fields highlighted below.' });
-      return;
-    }
+  function setResultOrder(index, key) {
+    const order = ordersByKey.get(key);
+    const next = form.results.map((row, rowIndex) => {
+      if (rowIndex !== index) return row;
+      const firstColor = order?.colors?.length === 1 ? order.colors[0] : null;
+      return {
+        ...row,
+        orderOptionKey: key,
+        orderId: order?.orderId || '',
+        poId: order?.poId || '',
+        orderNo: order?.orderNo || '',
+        poNo: order?.poNo || '',
+        buyerId: order?.buyerId || '',
+        buyer: order?.buyer || '',
+        styleId: order?.styleId || '',
+        style: order?.style || '',
+        model: order?.model || '',
+        totalOrderQty: order?.orderQty || 0,
+        shipmentDate: order?.shipmentDate || '',
+        colorId: firstColor?.id || '',
+        color: firstColor?.name || '',
+      };
+    });
+    applyResultRows(next);
+  }
 
-    setBusy(true);
+  function setResultColor(index, colorName) {
+    const row = form.results[index];
+    const order = ordersByKey.get(row.orderOptionKey);
+    const color = order?.colors?.find((item) => item.name === colorName);
+    setResult(index, { color: colorName, colorId: color?.id || '' });
+  }
+
+  function addResult() {
+    applyResultRows([...form.results, blankProcessRow()]);
+  }
+
+  function removeResult(index) {
+    const remaining = form.results.filter((_, rowIndex) => rowIndex !== index);
+    applyResultRows(remaining.length ? remaining : [blankProcessRow()]);
+  }
+
+  function setPlan(index, patch) {
+    const plan = form.plan.map((row, rowIndex) => (
+      rowIndex === index ? { ...row, ...patch } : row
+    ));
+    setForm((current) => ({ ...current, plan }));
+  }
+
+  function setPlanOrder(index, key) {
+    const order = ordersByKey.get(key);
+    const plan = form.plan.map((row, rowIndex) => {
+      if (rowIndex !== index) return row;
+      return {
+        ...row,
+        orderOptionKey: key,
+        orderId: order?.orderId || '',
+        poId: order?.poId || '',
+        orderNo: order?.orderNo || '',
+        poNo: order?.poNo || '',
+        buyerId: order?.buyerId || '',
+        buyer: order?.buyer || '',
+        styleId: order?.styleId || '',
+        style: order?.style || '',
+        model: order?.model || '',
+        totalOrderQty: order?.orderQty || 0,
+        colorId: '',
+        color: '',
+        targetQty: '',
+      };
+    });
+    setForm((current) => ({ ...current, plan }));
+  }
+
+  function setPlanColor(index, colorName) {
+    const row = form.plan[index];
+    const order = ordersByKey.get(row.orderOptionKey);
+    const color = order?.colors?.find((item) => item.name === colorName);
+    const savedCut = history
+      .filter((entry) => entry.process === 'CUT'
+        && (entry.orderId || entry.orderNo) === (row.orderId || row.orderNo)
+        && (entry.colorId || entry.color) === (color?.id || colorName))
+      .reduce((sum, entry) => sum + quantity(entry.completedQty), 0);
+    const currentCut = form.results
+      .filter((entry) => processName(entry.process) === 'CUT'
+        && (entry.orderId || entry.orderNo) === (row.orderId || row.orderNo)
+        && (entry.colorId || entry.color) === (color?.id || colorName))
+      .reduce((sum, entry) => sum + quantity(entry.completedQty), 0);
+    const priorCut = savedCut + currentCut;
+    const orderQty = quantity(order?.colorQuantities?.[String(color?.id || colorName).toLowerCase()])
+      || quantity(order?.orderQty);
+    setPlan(index, {
+      color: colorName,
+      colorId: color?.id || '',
+      totalOrderQty: orderQty,
+      previousCutQty: priorCut,
+      remainingOrderQty: Math.max(0, orderQty - priorCut),
+    });
+  }
+
+  function addPlan() {
+    setForm((current) => ({ ...current, plan: [...current.plan, blankPlanRow()] }));
+  }
+
+  function removePlan(index) {
+    setForm((current) => {
+      const plan = current.plan.filter((_, rowIndex) => rowIndex !== index);
+      return { ...current, plan: plan.length ? plan : [blankPlanRow()] };
+    });
+  }
+
+  function editReport(report) {
+    if (report.status === 'Approved' || !canEdit) return;
+    setForm(fromCuttingRecord(report));
+    setEditingId(report.id);
+    setErrors([]);
     setNotice(null);
-    // The order the row is linked to, so the entry keeps a real foreign key
-    // alongside the copied buyer/style/colour.
-    const order = orders.find((o) => String(o.order_no || o.orderNo || '').trim() === String(form.order_no).trim()) || null;
-    const record = buildCuttingEntry({ ...form, order });
+    document.getElementById('cutting-entry-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 
-    // `categorize` files the lay under Daily Production (appData/production/cuttingEntries),
-    // so the production area owns its rows instead of sharing the root with orders.
-    const result = await erp.save(C.CUTTING_ENTRIES, record, { module: MODULE.PRODUCTION, categorize: true });
-    setBusy(false);
+  function startRevision(report) {
+    if (!canOverride || report.status !== 'Approved') return;
+    setForm({
+      ...fromCuttingRecord(report),
+      status: 'Draft',
+      approvalStatus: 'Pending',
+      submittedBy: '',
+      submittedAt: '',
+      approvedBy: '',
+      approvedAt: '',
+      rejectionReason: '',
+      revisionOf: report.id,
+      revisionNumber: quantity(report.revisionNumber) + 1,
+      approvalHistory: report.approvalHistory || [],
+    });
+    setEditingId('');
+    setErrors([]);
+    setNotice({ kind: 'warning', text: `Correction revision ${quantity(report.revisionNumber) + 1} started for ${report.date}.` });
+    document.getElementById('cutting-entry-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 
-    if (!result.ok) {
-      setErrors(result.errors || {});
-      setNotice({ kind: 'error', text: result.error || 'Could not save this cutting entry.' });
+  function newReport() {
+    setForm(blankCuttingReport(localDate(), permissions.actorName));
+    setEditingId('');
+    setErrors([]);
+    setNotice(null);
+  }
+
+  async function save(status) {
+    if (saving) return;
+    if (readOnly) {
+      setErrors(['Approved reports are locked. Contact an approver to create a correction revision.']);
       return;
     }
 
+    const normalizedRows = form.results.map((row, index, rows) => {
+      const earlier = rows.slice(0, index).map((prior) => ({
+        ...prior,
+        process: processName(prior.process),
+        completedQty: quantity(prior.completedQty),
+      }));
+      return refreshProcessRow(
+        row,
+        history,
+        earlier,
+        ordersByKey.get(row.orderOptionKey),
+      );
+    });
+    const draft = { ...form, results: normalizedRows };
+    const found = validateCuttingReport(draft);
+    if (status === 'Submitted' && !normalizedRows.some((row) => row.orderNo && quantity(row.completedQty) > 0)) {
+      found.push('Add at least one production quantity before submitting the report.');
+    }
+    if (found.length) {
+      setErrors(found);
+      setNotice(null);
+      return;
+    }
+
+    const target = dailyReports.find((report) => report.id === editingId)
+      || (!draft.revisionOf && dailyReports.find((report) => (
+        report.date === draft.date
+        && String(report.factory || '').toLowerCase() === String(draft.factory || '').toLowerCase()
+      )));
+    if (target?.status === 'Approved') {
+      setErrors(['Approved reports are locked. Contact an approver to create a correction revision.']);
+      return;
+    }
+    const canSave = target ? canEdit : (draft.revisionOf ? canOverride : canCreate);
+    if (!canSave) {
+      setErrors(['You do not have permission to save this cutting report.']);
+      return;
+    }
+
+    const reportId = target?.id || (draft.revisionOf
+      ? `${dateReportId(draft.date, draft.factory)}-revision-${draft.revisionNumber}`
+      : dateReportId(draft.date, draft.factory));
+    const now = new Date().toISOString();
+    const reportNo = `CUT-${String(draft.date).replace(/-/g, '')}-${reportId.slice(-5).toUpperCase()}`;
+    const record = toCuttingRecord({
+      ...draft,
+      reportNo,
+      status,
+      approvalStatus: status === 'Submitted' ? 'Pending' : 'Draft',
+      submittedBy: status === 'Submitted' ? permissions.actorName : (draft.submittedBy || ''),
+      submittedAt: status === 'Submitted' ? now : (draft.submittedAt || ''),
+      rejectionReason: status === 'Draft' ? '' : draft.rejectionReason,
+    }, permissions.actorName, permissions.uid);
+
+    setSaving(true);
+    setErrors([]);
+    setNotice(null);
+    const result = await erp.saveCuttingDailyReport(reportId, record, {
+      createOnly: !target,
+      expectedStatus: target?.status || '',
+      authorizedRevision: Boolean(draft.revisionOf),
+    });
+    setSaving(false);
+    if (!result.ok) {
+      setErrors([result.error || 'Could not save this report.']);
+      return;
+    }
+    setEditingId(reportId);
+    setForm(fromCuttingRecord(result.row));
     setNotice({
       kind: 'success',
-      text: `Saved lay ${record.layNo} — ${formatNumber(record.cutQty)} pcs of ${record.style} cut. `
-        + 'The quantity is now available in the sewing line input pool.',
+      text: status === 'Submitted'
+        ? `Production report for ${record.date} submitted for supervisor approval.`
+        : `Draft for ${record.date} saved.`,
     });
-    // Keep the order and its auto-filled fields — a supervisor records several lays
-    // for the same order — but clear the lay-specific figures, which differ every
-    // time. The date stays, so a day's cutting is entered without re-picking it.
-    setForm((f) => ({
-      ...f,
-      layNo: '',
-      markerLength: '',
-      fabricConsumed: '',
-      cutQty: '',
-      issuedQty: '',
-      remarks: '',
-    }));
-    setErrors({});
   }
 
-  if (loading && entries.length === 0) {
-    return <LoadingState label="Loading the cutting register…" rows={4} />;
-  }
-  if (error && entries.length === 0) {
-    return <ErrorState message={error} />;
-  }
-
-  const today = cuttingDayKey(todayKey());
-  const todayRows = allRows.filter((r) => r.date === today);
-  const todayCut = todayRows.reduce((sum, r) => sum + r.cutQty, 0);
-  const todayReady = todayRows.reduce((sum, r) => sum + r.remaining, 0);
-
-  const recent = [...allRows].slice(0, 12);
-
-  return (
-    <div className="erp-page">
-      <Notice kind={notice?.kind} onDismiss={() => setNotice(null)}>{notice?.text}</Notice>
-
-      {!canWrite && (
-        <Notice kind="info">
-          View only — your role can read the cutting register but not record an entry. Ask a cutting supervisor or an administrator to enter a lay.
-        </Notice>
-      )}
-
-      {/* What today's cutting has produced, before the form — so the entry being
-          made sits in context rather than in isolation. */}
-      <section className="erp-panel">
-        <h2 className="erp-panel-title">
-          Today at a glance
-          <span className="erp-panel-sub">{today}</span>
-        </h2>
-        <div className="erp-stat-grid">
-          <StatCard
-            label="Lays cut today"
-            value={formatNumber(todayRows.length)}
-            icon="✂️"
-            hint={`${formatNumber(todayCut)} pcs cut`}
-          />
-          <StatCard
-            label="Available to feed"
-            value={formatNumber(todayReady)}
-            unit="pcs"
-            icon="🧺"
-            level={todayReady > 0 ? 'warning' : 'good'}
-            hint="Cut but not yet issued to a sewing line"
-          />
-        </div>
-      </section>
-
-      <div className="erp-split">
-        {/* The entry form is only built for a role that may write. A View-Only user
-            gets the recent-entries table alone. */}
-        {canWrite && (
-          <CuttingEntryForm
-            form={form}
-            errors={errors}
-            busy={busy}
-            orderChoices={orderChoices}
-            linked={Boolean(linkedOrderId)}
-            onChange={set}
-            onOrderChange={selectOrder}
-            onSubmit={submit}
-            onReset={() => { setForm({ ...BLANK, date: todayKey() }); setErrors({}); setNotice(null); setLinkedOrderId(''); }}
-          />
-        )}
-        <RecentCutting rows={recent} total={allRows.length} />
-      </div>
-    </div>
+  const reports = useMemo(
+    () => [...dailyReports].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))),
+    [dailyReports],
   );
-}
+  const hasPermission = editingId ? canEdit : canCreate;
 
-/* ------------------------------------------------------------------ *
- * The form itself.
- * ------------------------------------------------------------------ */
+  if (loading && dailyReports.length === 0) return <LoadingState label="Loading cutting orders and reports…" rows={4} />;
+  if (error && dailyReports.length === 0) return <ErrorState message={error} />;
 
-function CuttingEntryForm({ form, errors, busy, orderChoices, linked, onChange, onOrderChange, onSubmit, onReset }) {
   return (
-    <section className="erp-panel">
-      <h2 className="erp-panel-title">Record cutting entry</h2>
-      <p className="erp-panel-sub">
-        One entry per lay / table cut. Selecting an Order No fills in the buyer, style, colour,
-        size range and PO quantity from the order master.
-      </p>
-
-      <form className="erp-form" onSubmit={onSubmit} noValidate>
-        <div className="erp-form-grid">
-          <label className={`erp-field${errors.order_no ? ' erp-field-invalid' : ''}`} htmlFor="ct-order">
-            <span className="erp-field-label">Order No <span className="erp-field-required" aria-hidden="true">*</span></span>
-            <span className="erp-field-control">
-              <input
-                id="ct-order"
-                className="erp-input"
-                name="order_no"
-                list="ct-order-options"
-                value={form.order_no}
-                placeholder="e.g. PO-1024"
-                aria-invalid={errors.order_no ? 'true' : undefined}
-                aria-describedby={errors.order_no ? 'ct-order-error' : undefined}
-                onChange={(e) => onOrderChange(e.target.value)}
-              />
-            </span>
-            {errors.order_no && <span className="erp-field-error" id="ct-order-error">{errors.order_no}</span>}
-          </label>
-
-          {/* The order master may not be populated on a fresh deployment, so the
-              order number stays free text with suggestions. */}
-          <datalist id="ct-order-options">
-            {orderChoices.map((o) => <option key={o} value={o} />)}
-          </datalist>
-
-          <Field label="Buyer" name="buyer" value={form.buyer} auto />
-          <Field label="Style No" name="style" value={form.style} auto />
-          <Field label="Color" name="color" value={form.color} auto />
-          <Field label="Size Range" name="sizeRange" value={form.sizeRange} auto />
-          <Field label="PO Qty" name="poQty" value={form.poQty} unit="pcs" auto />
-
-          <Field
-            label="Date" name="date" type="date" required value={form.date} error={errors.date}
-            onChange={(v) => onChange('date', v)}
-          />
-          <Field
-            label="Lay / Table No" name="layNo" required value={form.layNo} error={errors.layNo}
-            placeholder="e.g. Lay-04"
-            onChange={(v) => onChange('layNo', v)}
-          />
-          <Field
-            label="Marker Length" name="markerLength" type="number" min="0" step="0.01"
-            value={form.markerLength} placeholder="e.g. 8.75"
-            onChange={(v) => onChange('markerLength', v)}
-          />
-          <Field
-            label="Fabric Consumed" name="fabricConsumed" type="number" min="0" step="0.01" required
-            value={form.fabricConsumed} error={errors.fabricConsumed} placeholder="e.g. 420"
-            onChange={(v) => onChange('fabricConsumed', v)}
-          />
-          <label className="erp-field" htmlFor="ct-fabric-unit">
-            <span className="erp-field-label">Fabric Unit</span>
-            <select
-              id="ct-fabric-unit"
-              className="erp-input"
-              name="fabricUnit"
-              value={form.fabricUnit}
-              onChange={(e) => onChange('fabricUnit', e.target.value)}
-            >
-              <option value="Yards">Yards</option>
-              <option value="Meters">Meters</option>
-            </select>
-          </label>
-          <Field
-            label="Total Cut Quantity" name="cutQty" type="number" min="1" step="1" required unit="pcs"
-            value={form.cutQty} error={errors.cutQty} placeholder="e.g. 480"
-            onChange={(v) => onChange('cutQty', v)}
-          />
-          <Field
-            label="Issued to Sewing Line" name="issuedQty" type="number" min="0" step="1" unit="pcs"
-            value={form.issuedQty} error={errors.issuedQty}
-            placeholder="Optional — leave blank until fed"
-            onChange={(v) => onChange('issuedQty', v)}
-          />
-          <Field
-            label="Cutting Supervisor" name="supervisor" value={form.supervisor}
-            placeholder="Optional"
-            onChange={(v) => onChange('supervisor', v)}
-          />
+    <div className="erp-page cutting-management">
+      <header className="erp-page-header">
+        <div>
+          <h2 className="erp-page-title">Cutting Daily Entry</h2>
+          <p className="erp-page-description">Record process output by order, colour and batch. Pending balances are calculated from verified production.</p>
         </div>
+        <div className="erp-page-actions">
+          <button type="button" className="btn btn-outline" onClick={newReport}>New Entry</button>
+        </div>
+      </header>
 
-        <label className="erp-field erp-field-wide">
-          <span className="erp-field-label">Remarks</span>
-          <textarea
-            className="erp-input"
-            name="remarks"
-            rows={2}
-            value={form.remarks}
-            onChange={(e) => onChange('remarks', e.target.value)}
-            placeholder="Optional note — fabric shade, short lay, re-cut…"
-          />
-        </label>
+      {notice && <Notice kind={notice.kind} onDismiss={() => setNotice(null)}>{notice.text}</Notice>}
+      {errors.length > 0 && (
+        <div className="erp-notice erp-notice-error" role="alert">
+          <strong>Review before saving:</strong>
+          <ul>{errors.map((message) => <li key={message}>{message}</li>)}</ul>
+        </div>
+      )}
+      {error && <ErrorState message={error} />}
+      {readOnly && <Notice kind="warning">This report is approved and locked. Authorized corrections must be recorded as a revision.</Notice>}
 
-        <ValidationSummary errors={errors} />
+      <form
+        id="cutting-entry-form"
+        className="erp-panel cm-form"
+        onSubmit={(event) => { event.preventDefault(); save('Draft'); }}
+      >
+        <section>
+          <div className="cm-section-heading">
+            <div><h3>General Information</h3><p>Daily production header and supervision details</p></div>
+            {editingReport && <StatusBadge status={editingReport.status || 'Draft'} />}
+          </div>
+          <div className="cm-general-grid">
+            <label className="erp-field"><span className="erp-field-label">Production Date *</span>
+              <input className="erp-input" type="date" value={form.date} disabled={readOnly} onChange={(event) => setHeader('date', event.target.value)} />
+            </label>
+            <label className="erp-field"><span className="erp-field-label">Factory / Department *</span>
+              <input className="erp-input" value={form.factory} disabled={readOnly} onChange={(event) => setHeader('factory', event.target.value)} />
+            </label>
+            <label className="erp-field"><span className="erp-field-label">Shift</span>
+              <select className="erp-input" value={form.shift} disabled={readOnly} onChange={(event) => setHeader('shift', event.target.value)}>
+                <option>Day</option><option>Night</option>
+              </select>
+            </label>
+            <label className="erp-field"><span className="erp-field-label">Total Persons</span>
+              <input className="erp-input" type="number" min="0" value={form.total_persons} disabled={readOnly} onChange={(event) => setHeader('total_persons', event.target.value)} />
+            </label>
+            <label className="erp-field"><span className="erp-field-label">Cutting Supervisor *</span>
+              <input className="erp-input" value={form.supervisor} disabled={readOnly} onChange={(event) => setHeader('supervisor', event.target.value)} />
+            </label>
+            <label className="erp-field"><span className="erp-field-label">Prepared By</span>
+              <input className="erp-input" value={form.preparedBy || permissions.actorName} disabled={readOnly} onChange={(event) => setHeader('preparedBy', event.target.value)} />
+            </label>
+            <label className="erp-field"><span className="erp-field-label">Working Hours</span>
+              <input className="erp-input" type="number" min="0" step="0.5" value={form.workingHours} disabled={readOnly} onChange={(event) => setHeader('workingHours', event.target.value)} />
+            </label>
+            <label className="erp-field cm-wide"><span className="erp-field-label">General Remarks</span>
+              <textarea className="erp-input" rows="2" value={form.remarks} disabled={readOnly} onChange={(event) => setHeader('remarks', event.target.value)} />
+            </label>
+          </div>
+        </section>
 
-        {/* The live balance of the entry being made, so the effect of the save is
-            visible before it happens rather than only in the report. */}
-        <CuttingEntryPreview form={form} linked={linked} />
+        <section className="cm-section">
+          <div className="cm-section-heading">
+            <div><h3>Process-wise Production Results</h3><p>Rows track distinct batches through each required process.</p></div>
+            {!readOnly && <button className="btn btn-outline btn-sm" type="button" onClick={addResult}>+ Add production row</button>}
+          </div>
+          <div className="cm-table-wrap">
+            <table className="erp-table cm-entry-table">
+              <thead><tr>
+                <th>Process</th><th>Style No</th><th>Buyer</th><th>Colour</th><th>Batch / Bundle</th>
+                <th>Opening Pending</th><th>Today's Finish</th><th>Remaining</th><th>Remarks</th><th aria-label="Actions" />
+              </tr></thead>
+              <tbody>
+                {form.results.map((row, index) => {
+                  const order = ordersByKey.get(row.orderOptionKey);
+                  const batchOptions = [
+                    ...history.filter((entry) => (entry.orderId || entry.orderNo) === (row.orderId || row.orderNo)
+                      && (entry.colorId || entry.color) === (row.colorId || row.color) && entry.process === 'CUT'),
+                    ...form.results.filter((entry) => entry.process === 'CUT' && entry.orderNo === row.orderNo && entry.color === row.color),
+                  ];
+                  const dataListId = `cutting-batches-${index}`;
+                  return (
+                    <tr key={`production-${index}`}>
+                      <td><select className="cm-cell" value={row.process} disabled={readOnly} onChange={(event) => setResult(index, { process: event.target.value })}>
+                        {CUTTING_PROCESSES.map((process) => <option key={process}>{process}</option>)}
+                      </select></td>
+                      <td><select className="cm-cell cm-order-select" value={row.orderOptionKey} disabled={readOnly} onChange={(event) => setResultOrder(index, event.target.value)}>
+                        <option value="">Select style...</option>
+                        {orderOptions.map((option) => <option key={option.key} value={option.key}>{orderLabel(option)}</option>)}
+                      </select></td>
+                      <td>{row.buyer || '—'}<small className="cm-subcell">{row.style || 'Select order first'}</small></td>
+                      <td><select className="cm-cell" value={row.color} disabled={readOnly || !order?.colors?.length} onChange={(event) => setResultColor(index, event.target.value)}>
+                        <option value="">Select colour</option>
+                        {(order?.colors || []).map((color) => <option key={`${color.id}-${color.name}`} value={color.name}>{color.name}</option>)}
+                        {row.color && !order?.colors?.some((color) => color.name === row.color) && <option value={row.color}>{row.color}</option>}
+                      </select></td>
+                      <td><input className="cm-cell" list={dataListId} value={row.batchId} disabled={readOnly} placeholder="Batch / bundle" onChange={(event) => setResult(index, { batchId: event.target.value })} />
+                        <datalist id={dataListId}>{[...new Set(batchOptions.map((entry) => entry.batchId).filter(Boolean))].map((batch) => <option key={batch} value={batch} />)}</datalist>
+                      </td>
+                      <td className="cm-quantity">{formatNumber(row.openingBalance)}</td>
+                      <td><input className="cm-cell cm-number" type="number" min="0" value={row.completedQty} disabled={readOnly} onChange={(event) => setResult(index, { completedQty: event.target.value })} aria-label={`Today's ${row.process} completed quantity, row ${index + 1}`} /></td>
+                      <td className="cm-quantity">{formatNumber(row.remainingQty)}</td>
+                      <td><input className="cm-cell" value={row.remarks} disabled={readOnly} onChange={(event) => setResult(index, { remarks: event.target.value })} />
+                        {canOverride && !readOnly && <label className="cm-override"><input type="checkbox" checked={Boolean(row.override)} onChange={(event) => setResult(index, { override: event.target.checked })} /> Override</label>}
+                        {row.override && <input className="cm-cell" value={row.overrideReason || ''} disabled={readOnly} placeholder="Override reason" onChange={(event) => setResult(index, { overrideReason: event.target.value })} />}
+                      </td>
+                      <td><button className="cm-remove" type="button" aria-label={`Remove production row ${index + 1}`} disabled={readOnly} onClick={() => removeResult(index)}>×</button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {canOverride && !readOnly && (
+            <p className="cm-hint">Authorized approvers may enable a quantity override on a row when a verified balance must be corrected.</p>
+          )}
+        </section>
 
-        <div className="erp-form-actions">
-          <button type="button" className="btn btn-outline" onClick={onReset} disabled={busy}>
-            Clear
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? 'Saving…' : 'Save cutting entry'}
-          </button>
+        <section className="cm-section">
+          <div className="cm-section-heading">
+            <div><h3>Plan for Tomorrow</h3><p>Targets are checked against the remaining order balance. Plan date defaults to the next day.</p></div>
+            {!readOnly && <button className="btn btn-outline btn-sm" type="button" onClick={addPlan}>+ Add plan row</button>}
+          </div>
+          <label className="erp-field cm-plan-date"><span className="erp-field-label">Tomorrow's Date</span>
+            <input className="erp-input" type="date" value={form.planDate || tomorrow(form.date)} disabled={readOnly} onChange={(event) => setHeader('planDate', event.target.value)} />
+          </label>
+          <div className="cm-table-wrap">
+            <table className="erp-table cm-entry-table cm-plan-table">
+              <thead><tr><th>Style No</th><th>Buyer</th><th>Model</th><th>Colour</th><th>Order Qty</th><th>Previous Cut</th><th>Order Balance</th><th>Target Pcs</th><th>Planned Process</th><th>Remarks</th><th aria-label="Actions" /></tr></thead>
+              <tbody>
+                {form.plan.map((row, index) => {
+                  const order = ordersByKey.get(row.orderOptionKey);
+                  return (
+                    <tr key={`plan-${index}`}>
+                      <td><select className="cm-cell cm-order-select" value={row.orderOptionKey} disabled={readOnly} onChange={(event) => setPlanOrder(index, event.target.value)}>
+                        <option value="">Select style...</option>
+                        {orderOptions.map((option) => <option key={option.key} value={option.key}>{orderLabel(option)}</option>)}
+                      </select></td>
+                      <td>{row.buyer || '—'}</td>
+                      <td>{row.model || '—'}</td>
+                      <td><select className="cm-cell" value={row.color} disabled={readOnly || !order?.colors?.length} onChange={(event) => setPlanColor(index, event.target.value)}>
+                        <option value="">Select colour</option>
+                        {(order?.colors || []).map((color) => <option key={`${color.id}-${color.name}`} value={color.name}>{color.name}</option>)}
+                        {row.color && !order?.colors?.some((color) => color.name === row.color) && <option value={row.color}>{row.color}</option>}
+                      </select></td>
+                      <td className="cm-quantity">{formatNumber(row.totalOrderQty)}</td>
+                      <td className="cm-quantity">{formatNumber(row.previousCutQty)}</td>
+                      <td className="cm-quantity">{formatNumber(row.remainingOrderQty)}</td>
+                      <td><input className="cm-cell cm-number" type="number" min="0" value={row.targetQty} disabled={readOnly} onChange={(event) => setPlan(index, { targetQty: event.target.value })} /></td>
+                      <td><select className="cm-cell" value={row.plannedProcess} disabled={readOnly} onChange={(event) => setPlan(index, { plannedProcess: event.target.value })}>
+                        {CUTTING_PROCESSES.map((process) => <option key={process}>{process}</option>)}
+                      </select></td>
+                      <td><input className="cm-cell" value={row.remarks} disabled={readOnly} onChange={(event) => setPlan(index, { remarks: event.target.value })} />
+                        {canOverride && !readOnly && <label className="cm-override"><input type="checkbox" checked={Boolean(row.override)} onChange={(event) => setPlan(index, { override: event.target.checked })} /> Override</label>}
+                        {row.override && <input className="cm-cell" value={row.overrideReason || ''} disabled={readOnly} placeholder="Override reason" onChange={(event) => setPlan(index, { overrideReason: event.target.value })} />}
+                      </td>
+                      <td><button className="cm-remove" type="button" aria-label={`Remove plan row ${index + 1}`} disabled={readOnly} onClick={() => removePlan(index)}>×</button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="cm-section cm-ready-preview">
+          <div className="cm-section-heading"><div><h3>Ready for Production Preview</h3><p>Ready quantity is the per-batch intersection of all four verified process totals.</p></div></div>
+          <div className="cm-table-wrap">
+            <table className="erp-table"><thead><tr><th>Order</th><th>Buyer / Style</th><th>Colour</th><th>Cut</th><th>Press</th><th>Numbering</th><th>Separate</th><th>Ready</th><th>Pending</th></tr></thead>
+              <tbody>{readyRows.length ? readyRows.map((row) => <tr key={`${row.orderNo}-${row.style}-${row.color}`}>
+                <td>{row.orderNo}</td><td>{row.buyer} / {row.style}</td><td>{row.color}</td>
+                <td>{formatNumber(row.cutQty)}</td><td>{formatNumber(row.pressQty)}</td><td>{formatNumber(row.numberingQty)}</td>
+                <td>{formatNumber(row.separateQty)}</td><td className="cm-ready-value">{formatNumber(row.readyQty)}</td><td>{formatNumber(row.pendingQty)}</td>
+              </tr>) : <tr><td colSpan="9">No submitted production batches yet.</td></tr>}</tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="cm-section">
+          <div className="cm-general-grid">
+            <label className="erp-field cm-wide"><span className="erp-field-label">Digital Signature (type full name)</span>
+              <input className="erp-input" value={form.signature || ''} disabled={readOnly} onChange={(event) => setHeader('signature', event.target.value)} />
+            </label>
+          </div>
+          {form.revisionOf && <p className="cm-revision-note">Correction revision {form.revisionNumber} of approved report {form.revisionOf}.</p>}
+        </section>
+
+        <div className="cm-form-footer">
+          {editingReport?.status === 'Rejected' && <p className="cm-rejection">Rejected: {editingReport.rejectionReason || 'Please review the approval history.'}</p>}
+          <div className="cm-actions">
+            <span className="cm-saved-by">Prepared by {form.preparedBy || permissions.actorName}</span>
+            {!readOnly && hasPermission && <>
+              <button type="button" className="btn btn-outline" disabled={saving} onClick={() => save('Draft')}>{saving ? 'Saving…' : 'Save Draft'}</button>
+              <button type="button" className="btn btn-primary" disabled={saving} onClick={() => save('Submitted')}>{saving ? 'Submitting…' : 'Submit Entry'}</button>
+            </>}
+          </div>
         </div>
       </form>
-    </section>
-  );
-}
 
-/**
- * A labelled field. `auto` marks a value that came from the selected order, so a
- * reader can tell master data from something typed on this screen.
- */
-function Field({
-  label, name, value, error, onChange, type = 'text', list, placeholder, unit, required, auto, ...rest
-}) {
-  const id = `ct-field-${name}`;
-  const errorId = `${id}-error`;
-  return (
-    <label className={`erp-field${error ? ' erp-field-invalid' : ''}${auto ? ' ct-field-auto' : ''}`} htmlFor={id}>
-      <span className="erp-field-label">
-        {label}
-        {required && <span className="erp-field-required" aria-hidden="true"> *</span>}
-        {auto && <span className="ct-field-auto-tag" title="Filled automatically from the selected order">auto</span>}
-      </span>
-      <span className="erp-field-control">
-        <input
-          id={id}
-          className="erp-input"
-          name={name}
-          type={type}
-          value={value}
-          list={list}
-          placeholder={placeholder}
-          required={required}
-          // An auto-filled field is still editable: an order may state a colour
-          // range the lay does not use, and the cutting book must record what was
-          // actually cut.
-          aria-invalid={error ? 'true' : undefined}
-          aria-describedby={error ? errorId : undefined}
-          onChange={(e) => onChange && onChange(e.target.value)}
-          {...rest}
-        />
-        {unit && <span className="erp-field-unit" aria-hidden="true">{unit}</span>}
-      </span>
-      {error && <span className="erp-field-error" id={errorId}>{error}</span>}
-    </label>
-  );
-}
-
-/** The cut − issued balance of the entry being typed. */
-function CuttingEntryPreview({ form, linked }) {
-  const cut = Number(form.cutQty) || 0;
-  const issued = Number(form.issuedQty) || 0;
-  if (cut <= 0) return null;
-  const remaining = Math.max(0, cut - issued);
-  const level = remaining <= 0 ? 'good' : issued > 0 ? 'warning' : 'info';
-  return (
-    <div className="erp-stat-grid" style={{ marginTop: 4 }}>
-      <StatCard label="Total Cut Pcs" value={formatNumber(cut)} unit="pcs" icon="✂️" />
-      <StatCard label="Issued to Sewing Line Pcs" value={formatNumber(issued)} unit="pcs" icon="🧺" />
-      <StatCard
-        label="Remaining Balance in Cutting Stock"
-        value={formatNumber(remaining)}
-        unit="pcs"
-        icon="⚖️"
-        level={level}
-        hint={linked ? 'Order linked from the order master' : 'Order not found in the master — the entry will still be saved'}
-      />
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ *
- * The last few cutting entries, so the supervisor can confirm the save
- * landed without leaving the tab.
- * ------------------------------------------------------------------ */
-
-function RecentCutting({ rows, total }) {
-  if (total === 0) {
-    return (
-      <section className="erp-panel">
-        <h2 className="erp-panel-title">Recent cutting entries</h2>
-        <EmptyState
-          icon="✂️"
-          title="No cutting entries recorded yet"
-          message="The first lay you save will appear here, and its cut quantity becomes available to feed a sewing line."
-        />
+      <section className="erp-panel cm-history">
+        <div className="cm-section-heading"><div><h3>Recent Cutting Reports</h3><p>Open a draft or submitted report to review or correct it.</p></div></div>
+        <div className="cm-table-wrap"><table className="erp-table">
+          <thead><tr><th>Date</th><th>Factory</th><th>Supervisor</th><th>Manpower</th><th>Process Rows</th><th>Ready Qty</th><th>Status</th><th /></tr></thead>
+          <tbody>{reports.slice(0, 12).map((report) => {
+            const ready = readySummary([report]).reduce((sum, row) => sum + row.readyQty, 0);
+            return <tr key={report.id}>
+              <td>{report.date}</td><td>{report.factory || '—'}</td><td>{report.supervisor}</td>
+              <td>{formatNumber(report.total_persons)}</td><td>{(report.results || []).length}</td>
+              <td>{formatNumber(ready)}</td><td><StatusBadge status={report.status || 'Legacy'} /></td>
+              <td className="cm-history-actions">
+                {report.status === 'Approved'
+                  ? <><button className="btn btn-outline btn-sm" type="button" disabled={!canOverride} onClick={() => startRevision(report)}>Create Revision</button><span>Locked</span></>
+                  : <button className="btn btn-outline btn-sm" type="button" disabled={!canEdit} onClick={() => editReport(report)}>Open</button>}
+              </td>
+            </tr>;
+          })}{reports.length === 0 && <tr><td colSpan="8">No daily cutting reports have been saved.</td></tr>}</tbody>
+        </table></div>
       </section>
-    );
-  }
-
-  return (
-    <section className="erp-panel">
-      <h2 className="erp-panel-title">
-        Recent cutting entries
-        <span className="erp-panel-sub">{formatNumber(total)} recorded</span>
-      </h2>
-      <div className="erp-table-wrap">
-        <table className="erp-table erp-table-compact">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Order No</th>
-              <th>Style</th>
-              <th>Lay No</th>
-              <th align="right">Cut Pcs</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, i) => (
-              <tr key={row.id || `${row.order_no}-${row.layNo}-${i}`}>
-                <td className="erp-mono">{row.date || '—'}</td>
-                <td className="erp-strong">{row.order_no || '—'}</td>
-                <td>{row.style || '—'}</td>
-                <td>{row.layNo || '—'}</td>
-                <td align="right" className="erp-mono">{formatNumber(row.cutQty)}</td>
-                <td><StatusBadge status={row.status} tone={row.level === 'info' ? 'neutral' : row.level} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {total > rows.length && (
-        <p className="erp-panel-foot">
-          Showing the {rows.length} most recent of {formatNumber(total)} entries — the full register is on the Cutting Report tab.
-        </p>
-      )}
-    </section>
+    </div>
   );
 }

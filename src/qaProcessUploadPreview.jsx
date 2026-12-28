@@ -4,11 +4,16 @@ import { BrowserRouter } from 'react-router-dom';
 import { DataContext } from './context/DataContext';
 import { AuthContext } from './context/AuthContext';
 import { RoleProvider } from './context/RoleContext';
+import { PermissionContext } from './context/PermissionContext';
 import ProcessUploadPage from './pages/ProcessUploadPage';
 
 export default function QaProcessUploadPreview() {
   const month = new Date().toISOString().slice(0, 7);
-  const [data, setData] = useState({
+  // The remembered open sheet — what the page re-opens on a REFRESH. Set before the
+  // page mounts, because it is read in a lazy initialiser.
+  const [data, setData] = useState(() => {
+    try { window.localStorage.setItem('process-sheet-open-id', '10'); } catch { /* storage blocked */ }
+    return {
     employees: [],
     'order-model': [
       {
@@ -20,6 +25,10 @@ export default function QaProcessUploadPreview() {
       {
         id: 10, style: 'STY-1001', order_no: 'PO-105', fileName: 'breakdown.xlsx',
         uploadedAt: `${month}-05`, totalSmv: 6.5,
+        // A plan already saved in the database — the state a REFRESH must restore.
+        manpower: 25, workingHours: 8, efficiency: 70,
+        targetBuffer: 0,
+        lineBalancingSavedAt: `${month}-05T10:30:00.000Z`,
         operations: [
           { operation: 'Collar Attach', machine: 'Overlock', smv: 1.2, section: 'Front' },
           { operation: 'Sleeve Join', machine: 'Overlock', smv: 1.5, section: 'Sleeve' },
@@ -36,6 +45,7 @@ export default function QaProcessUploadPreview() {
         savedAt: `${month}-05`,
       },
     ],
+    };
   });
 
   const getData = useCallback((key) => data[key] || [], [data]);
@@ -54,12 +64,13 @@ export default function QaProcessUploadPreview() {
   const deleteEntry = useCallback((key, id) => {
     setData((prev) => ({ ...prev, [key]: (prev[key] || []).filter((r) => r.id !== id) }));
   }, []);
-  const setRaw = useCallback((key, value) => {
+  const setRaw = useCallback(async (key, value) => {
     setData((prev) => ({ ...prev, [key]: value }));
+    return { ok: true, saved: (value || []).length, failed: 0 };
   }, []);
 
   const value = useMemo(
-    () => ({ getData, addEntry, updateEntry, deleteEntry, setRaw }),
+    () => ({ getData, addEntry, updateEntry, deleteEntry, setRaw, ready: true }),
     [getData, addEntry, updateEntry, deleteEntry, setRaw],
   );
   const auth = useMemo(() => ({
@@ -67,10 +78,17 @@ export default function QaProcessUploadPreview() {
     loading: false, authReady: true, usersVersion: 0, getLiveStatus: () => 'approved',
   }), []);
 
+  const permissions = useMemo(() => ({
+    loading: false, isSuperAdmin: true, isViewOnly: false,
+    can: () => true, canView: () => true, canCreate: () => true,
+    canEdit: () => true, canDelete: () => true, canUpload: () => true,
+  }), []);
+
   return (
     <BrowserRouter>
       <AuthContext.Provider value={auth}>
         <DataContext.Provider value={value}>
+          <PermissionContext.Provider value={permissions}>
           <RoleProvider>
             <div className="app-content" style={{ padding: 20, background: '#0b0f14', minHeight: '100vh' }}>
               <ProcessUploadPage
@@ -79,6 +97,7 @@ export default function QaProcessUploadPreview() {
               />
             </div>
           </RoleProvider>
+          </PermissionContext.Provider>
         </DataContext.Provider>
       </AuthContext.Provider>
     </BrowserRouter>

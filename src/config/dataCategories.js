@@ -101,6 +101,7 @@ export const COLLECTION_CATEGORY = {
   productionLines: CATEGORY.PRODUCTION,
   cuttingPlans: CATEGORY.PRODUCTION,
   cuttingBatches: CATEGORY.PRODUCTION,
+  cuttingDailyReports: CATEGORY.PRODUCTION,
 
   // ---- Quality ----
   'quality-control': CATEGORY.QUALITY,
@@ -110,6 +111,8 @@ export const COLLECTION_CATEGORY = {
   inlineQc: CATEGORY.QUALITY,
   endLineQc: CATEGORY.QUALITY,
   finalInspections: CATEGORY.QUALITY,
+  reworkJobs: CATEGORY.QUALITY,
+  qualitySettings: CATEGORY.QUALITY,
 
   // ---- Manpower / HR / attendance / payroll ----
   'employee-directory': CATEGORY.MANPOWER,

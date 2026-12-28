@@ -1,0 +1,197 @@
+﻿url        http://localhost:5174/qa-hourly-colors.html?v=600
+http       200
+load       3832ms
+title      "QA — QC color field"
+bodyChars  1111
+patchright c:\Users\HR\.vscode\extensions\danielsanmedium.dscodegpt-3.24.81\standalone\
+browser    pinned Chromium  C:\Users\HR\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe
+text       ⏱️ Hourly Production Working Day + New Entry ⬇ Download Report NEW QC PRODUCT CHECK ENTRY ⏱️ Hourly Production One box per hour worked 📅 Daily Production One Full Day Output box 🏭 Total Line Output 
+script     {
+ "afterQty": {
+  "main": [
+   {
+    "label": "Total Check Quantity *",
+    "value": "500",
+    "locked": false
+   },
+   {
+    "label": "Total Pcs OK / Check Complete",
+    "value": "475",
+    "locked": true
+   },
+   {
+    "label": "Alter Pcs",
+    "value": "16",
+    "locked": true
+   },
+   {
+    "label": "Defect / Reject Pcs",
+    "value": "4",
+    "locked": true
+   },
+   {
+    "label": "Rework / Re-check",
+    "value": "5",
+    "locked": true
+   }
+  ],
+  "cards": [
+   {
+    "color": "NAVY",
+    "fields": [
+     {
+      "label": "Total Check Quantity",
+      "value": "",
+      "locked": false
+     },
+     {
+      "label": "Total Pcs OK / Check Complete",
+      "value": "0",
+      "locked": true
+     },
+     {
+      "label": "Alter Pcs",
+      "value": "12",
+      "locked": false
+     },
+     {
+      "label": "Defect / Reject Pcs",
+      "value": "3",
+      "locked": false
+     },
+     {
+      "label": "Rework / Re-check",
+      "value": "5",
+      "locked": false
+     }
+    ]
+   },
+   {
+    "color": "WHITE",
+    "fields": [
+     {
+      "label": "Total Check Quantity",
+      "value": "",
+      "locked": false
+     },
+     {
+      "label": "Total Pcs OK / Check Complete",
+      "value": "0",
+      "locked": true
+     },
+     {
+      "label": "Alter Pcs",
+      "value": "4",
+      "locked": false
+     },
+     {
+      "label": "Defect / Reject Pcs",
+      "value": "1",
+      "locked": false
+     },
+     {
+      "label": "Rework / Re-check",
+      "value": "0",
+      "locked": false
+     }
+    ]
+   }
+  ]
+ },
+ "afterFaults": {
+  "main": [
+   {
+    "label": "Total Check Quantity *",
+    "value": "500",
+    "locked": false
+   },
+   {
+    "label": "Total Pcs OK / Check Complete",
+    "value": "466",
+    "locked": true
+   },
+   {
+    "label": "Alter Pcs",
+    "value": "19",
+    "locked": true
+   },
+   {
+    "label": "Defect / Reject Pcs",
+    "value": "10",
+    "locked": true
+   },
+   {
+    "label": "Rework / Re-check",
+    "value": "5",
+    "locked": true
+   }
+  ],
+  "cards": [
+   {
+    "color": "NAVY",
+    "fields": [
+     {
+      "label": "Total Check Quantity",
+      "value": "",
+      "locked": false
+     },
+     {
+      "label": "Total Pcs OK / Check Complete",
+      "value": "0",
+      "locked": true
+     },
+     {
+      "label": "Alter Pcs",
+      "value": "15",
+      "locked": false
+     },
+     {
+      "label": "Defect / Reject Pcs",
+      "value": "9",
+      "locked": false
+     },
+     {
+      "label": "Rework / Re-check",
+      "value": "5",
+      "locked": false
+     }
+    ]
+   },
+   {
+    "color": "WHITE",
+    "fields": [
+     {
+      "label": "Total Check Quantity",
+      "value": "",
+      "locked": false
+     },
+     {
+      "label": "Total Pcs OK / Check Complete",
+      "value": "0",
+      "locked": true
+     },
+     {
+      "label": "Alter Pcs",
+      "value": "4",
+      "locked": false
+     },
+     {
+      "label": "Defect / Reject Pcs",
+      "value": "1",
+      "locked": false
+     },
+     {
+      "label": "Rework / Re-check",
+      "value": "0",
+      "locked": false
+     }
+    ]
+   }
+  ]
+ }
+}
+
+console errors/warnings (1):
+  [error] Failed to load resource: the server responded with a status of 404 (Not Found)
+
+requests failed (0):

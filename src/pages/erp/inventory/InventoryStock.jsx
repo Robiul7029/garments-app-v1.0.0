@@ -4,6 +4,7 @@ import { RankedBarCard, ChartStatCard, formatNumber } from '../../../components/
 import { toNumber } from '../../../utils/erpCalculations';
 import { formatShort } from '../../../utils/erpDashboard';
 import { useErpSources, useErpOverview, useToday } from '../../../components/erp/useErpOverview';
+import InventoryMovementForm from './InventoryMovementForm';
 
 /**
  * ROBIUL GARMENTS ERP — Inventory & Stock.
@@ -19,10 +20,8 @@ import { useErpSources, useErpOverview, useToday } from '../../../components/erp
  * and the on-hand figure cannot disagree — which is the whole reason the ledger
  * exists. `summariseStock` is the same function the Management Dashboard uses.
  *
- * NOTE — this is a working, read-only first cut. Still missing: issuing and
- * receiving stock, the GRN (goods-received) side, inter-store transfers, and CSV
- * export. Those are the storekeeper's write screens, and they belong with the
- * procurement work of the next phase.
+ * The stock movement form writes through ErpDataContext, so permission checks,
+ * schema validation and audit logging remain on the same path as other ERP writes.
  */
 export default function InventoryStock() {
   const today = useToday();
@@ -48,6 +47,7 @@ export default function InventoryStock() {
         </div>
       </header>
 
+      <InventoryMovementForm items={data.items} ledger={data.stockRows} erp={erp} today={today} />
       <StockKpis stock={data.stock} />
       <StockGraphs stock={data.stock} />
 

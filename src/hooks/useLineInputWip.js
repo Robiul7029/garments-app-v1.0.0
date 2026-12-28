@@ -3,6 +3,7 @@ import { usePermissions } from '../context/PermissionContext';
 import { useErpData } from '../context/ErpDataContext';
 import { C } from '../config/erpSchema';
 import { MODULE } from '../config/erpRoles';
+import { styleSelectorOptions } from '../config/orderWorkflow';
 import {
   summariseWip,
   summariseWipTotals,
@@ -81,7 +82,7 @@ export function useLineInputWip(filters = {}) {
   const erp = useErpData();
   const { permissions } = useLineInputWipSources();
   const {
-    date = '', from = '', to = '', order_no = '', line_no = '',
+    date = '', from = '', to = '', order_no = '', order_id = '', line_no = '',
   } = filters;
 
   const inputs = erp.rows('lineInputs');
@@ -107,9 +108,37 @@ export function useLineInputWip(filters = {}) {
     return [...packed, ...passed];
   }, [packing, endLineQc]);
 
+  const allWipRows = useMemo(() => summariseWip(inputs, outputs, {}), [inputs, outputs]);
+  const orderOptions = useMemo(() => {
+    const options = styleSelectorOptions(orders);
+    const known = new Set(options.map((option) => (
+      `${String(option.order?.orderNo || option.order?.order_no || '').toLowerCase()}|${String(option.order?.style || option.order?.styleNo || '').toLowerCase()}`
+    )));
+    allWipRows.forEach((row, index) => {
+      const key = `${String(row.order_no || '').toLowerCase()}|${String(row.style || '').toLowerCase()}`;
+      if (!row.order_no || known.has(key)) return;
+      options.push({
+        value: String(row.orderId || row.order_id || `legacy:${row.order_no}:${row.style}:${index}`),
+        label: row.style ? `${row.style} — ${row.order_no}` : row.order_no,
+        hint: '',
+        order: { id: row.orderId || row.order_id || '', order_no: row.order_no, style: row.style },
+      });
+      known.add(key);
+    });
+    return options;
+  }, [orders, allWipRows]);
+  const selectedOrder = orderOptions.find((option) => option.value === order_id)
+    || orderOptions.find((option) => option.value === order_no)
+    || null;
+  const selectedOrderNo = selectedOrder?.order?.order_no || selectedOrder?.order?.orderNo || order_no;
+  const selectedOrderId = selectedOrder?.order?.id || selectedOrder?.order?.orderId || order_id;
+  const selectedStyle = selectedOrder?.order?.style || selectedOrder?.order?.styleNo || '';
+
   const wipRows = useMemo(
-    () => summariseWip(inputs, outputs, { date, from, to, order_no, line_no }),
-    [inputs, outputs, date, from, to, order_no, line_no],
+    () => summariseWip(inputs, outputs, {
+      date, from, to, order_no: selectedOrderNo, order_id: selectedOrderId, style: selectedStyle, line_no,
+    }),
+    [inputs, outputs, date, from, to, selectedOrderNo, selectedOrderId, selectedStyle, line_no],
   );
 
   const totals = useMemo(() => summariseWipTotals(wipRows), [wipRows]);
@@ -119,13 +148,6 @@ export function useLineInputWip(filters = {}) {
 
   // The dropdown options are read from the UNFILTERED rows, so choosing one line
   // does not remove the other lines from its own dropdown.
-  const orderOptions = useMemo(
-    () => distinctValues(
-      summariseWip(inputs, outputs, {}),
-      'order_no',
-    ),
-    [inputs, outputs],
-  );
   const lineOptions = useMemo(
     () => distinctValues(
       summariseWip(inputs, outputs, {}),

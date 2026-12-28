@@ -57,9 +57,12 @@ function render() {
 }
 
 describe('the Daily Production tab host', () => {
-  it('renders the headline bar above the tabs', () => {
+  it('renders the day headline bar below the tabs, with no duplicate page title', () => {
     const html = render();
-    expect(html).toContain('Daily Production');
+    // The body no longer repeats the page title or the "Every figure…" subtext:
+    // the breadcrumb and the app header already name the module.
+    expect(html).not.toContain('Every figure on this page');
+    expect(html).not.toContain('module-header');
     expect(html).toContain('Working Day');
     // The day's headline figures: pieces, defects, achievement and headcount.
     expect(html).toContain('pcs');
@@ -101,21 +104,43 @@ describe('the Daily Production tab host', () => {
     expect(summaryTab).toContain('aria-selected="true"');
   });
 
-  it('puts the global New Entry and Download Report actions in the header', () => {
+  it('puts New Entry and Download Report on the upper Working Day row, opposite the date picker', () => {
     const html = render();
-    // Both actions sit in the top-level header, above the tab bar, so they are
-    // reachable from every tab.
-    const header = html.slice(0, html.indexOf('role="tablist"'));
-    expect(header).toContain('+ New Entry');
-    expect(header).toContain('Download Report');
+    // The row sits directly under the sub-tab bar, ABOVE the tab panel, and holds
+    // both the date picker (left) and the two actions (right, pinned).
+    const barStart = html.indexOf('dp-headline-bar');
+    const panelStart = html.indexOf('role="tabpanel"');
+    expect(barStart).toBeGreaterThan(-1);
+    expect(barStart).toBeLessThan(panelStart);
+    // The row follows the sub-tab bar and precedes every tab's content.
+    const tabsStart = html.indexOf('role="tablist"');
+    expect(tabsStart).toBeLessThan(barStart);
+
+    const bar = html.slice(barStart, panelStart);
+    expect(bar).toContain('Working Day');
+    expect(bar).toContain('dp-headline-actions');
+    expect(bar).toContain('+ New Entry');
+    expect(bar).toContain('Download Report');
+    // The buttons keep their ORIGINAL classes — no input-style wrapper styling.
+    expect(bar).toContain('btn btn-primary');
+    expect(bar).toContain('btn btn-outline');
+  });
+
+  it('does not repeat the actions lower down the page', () => {
+    const html = render();
+    // Exactly one of each: the Working Day row is the only place they live, so
+    // nothing in a card/footer under the tab body can show a second pair.
+    expect(html.split('+ New Entry').length - 1).toBe(1);
+    expect(html.split('Download Report').length - 1).toBe(1);
+    const afterPanel = html.slice(html.indexOf('role="tabpanel"'));
+    expect(afterPanel).not.toContain('dp-headline-bar');
   });
 
   it('keeps the tab host and its panels mounted as a single structure', () => {
     const html = render();
-    // The module wrapper, the header, the headline bar and the tab bar all render
+    // The module wrapper, the tab bar, the headline bar and the panel all render
     // in one pass — hiding a section inside a panel must not remove any of them.
     expect(html).toContain('dp-tabs-module');
-    expect(html).toContain('module-header');
     expect(html).toContain('dp-headline-bar');
     expect(html).toContain('oi-tabbar');
     expect(html).toContain('oi-tabpanel');

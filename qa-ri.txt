@@ -1,0 +1,91 @@
+﻿url        http://localhost:5174/qa-hourly-colors.html?v=410
+http       200
+load       4358ms
+title      "QA — QC color field"
+bodyChars  1111
+patchright c:\Users\HR\.vscode\extensions\danielsanmedium.dscodegpt-3.24.81\standalone\
+browser    pinned Chromium  C:\Users\HR\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe
+text       ⏱️ Hourly Production Working Day + New Entry ⬇ Download Report NEW QC PRODUCT CHECK ENTRY ⏱️ Hourly Production One box per hour worked 📅 Daily Production One Full Day Output box 🏭 Total Line Output 
+script     {
+ "colors": {
+  "chips": [
+   "Navy\n×",
+   "White\n×"
+  ],
+  "blocks": [
+   "NAVY",
+   "WHITE"
+  ]
+ },
+ "numberInputs": 6,
+ "after": [
+  {
+   "label": "Navy alter pieces",
+   "disabled": false,
+   "readOnly": null,
+   "typed": "7"
+  },
+  {
+   "label": "Navy defect or reject pieces",
+   "disabled": false,
+   "readOnly": null,
+   "typed": "7"
+  },
+  {
+   "label": "Navy rework or re-check pieces",
+   "disabled": false,
+   "readOnly": null,
+   "typed": "7"
+  },
+  {
+   "label": "White alter pieces",
+   "disabled": false,
+   "readOnly": null,
+   "typed": "7"
+  },
+  {
+   "label": "White defect or reject pieces",
+   "disabled": false,
+   "readOnly": null,
+   "typed": "7"
+  },
+  {
+   "label": "White rework or re-check pieces",
+   "disabled": false,
+   "readOnly": null,
+   "typed": "7"
+  }
+ ],
+ "summary": [
+  {
+   "label": "Total Check Quantity (auto)",
+   "value": "42",
+   "disabled": true
+  },
+  {
+   "label": "Total Pcs OK / Check Complete (auto)",
+   "value": "42",
+   "disabled": true
+  },
+  {
+   "label": "Alter Pcs (auto — from colors)",
+   "value": "14",
+   "disabled": true
+  },
+  {
+   "label": "Defect / Reject Pcs (auto — from colors)",
+   "value": "14",
+   "disabled": true
+  },
+  {
+   "label": "Rework / Re-check (auto — from colors)",
+   "value": "14",
+   "disabled": true
+  }
+ ]
+}
+
+console errors/warnings (1):
+  [error] Failed to load resource: the server responded with a status of 404 (Not Found)
+
+requests failed (0):

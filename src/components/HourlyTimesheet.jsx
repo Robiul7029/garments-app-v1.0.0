@@ -15,6 +15,9 @@ import {
   COLLECTIONS,
   selectableOrders,
   findOrderByStyle,
+  findOrderBySelection,
+  findOrderForRecord,
+  styleSelectorOptions,
   processNamesForStyle,
   operationsForStyle,
   latestSheetForStyle,
@@ -56,18 +59,37 @@ import {
   resolveEmployee,
   LINE_EMPLOYEE_LABEL,
   QC_COLLECTION,
+  // The check-type dropdown's options (Inline / End Line / Final QC).
+  QC_CHECK_TYPES,
+  DEFAULT_QC_CHECK_TYPE,
+  normaliseQcCheckType,
   computeQcTotals,
+  computeQcFive,
+  QC_CHECK_TYPE_LINE,
+  QC_CHECK_TYPE_REPAIR,
+  QC_DESTINATIONS,
+  qcRepairState,
+  qcPendingRepairPcs,
   buildQcRecord,
   // The QC form's multi-select wiring: the option lists, the resolved values of a
   // re-opened row, and the add / canonical-spelling helpers. `defectTypeOptions` is
   // the dropdown's own list; `defectTypesInUse` is the same as plain names.
   defectTypeOptions,
+  // The "Defects Found" rows: one blank row, the rows of a stored record, and the
+  // cleaned rows the record builder stores.
+  blankDefectRow,
+  defectRowsOf,
+  cleanDefectRows,
   qcMultiValues,
   qcFaultProcessOptions,
   qcOrderColorOptions,
   addToList,
   matchingInList,
   asList,
+  qcDestinationsOf,
+  qcDestinationsForCheckType,
+  qcDestinationForOrder,
+  qcDestinationTotals,
 } from '../config/hourlyEntryMode';
 import {
   SHIFT_HOURS,
@@ -81,13 +103,51 @@ import {
 import {
   DIRECTORY_COLLECTION,
   supervisorNames,
+  qcStaffNames,
 } from '../config/employeeDirectory';
+// The shared roster builder every production entry form uses, so the Hourly and
+// Daily Employee boxes offer the SAME complete Manpower Management list.
+import { employeeOptions as buildEmployeeOptions } from '../config/dailyProductionForm';
 import { processSheetTargets, targetSourceNote } from '../config/lineOutputSheet';
+// The standard defect row — the SAME Category and Severity lists the Quality
+// Inspection form offers — so a fault is classified identically on both screens.
+// The SHARED QC pieces — the exact same colour card, OK strip and defect row the
+// Quality Inspection form renders. One component, one formula, one row shape.
+import { ColourCard, ColourTotalsCard, DefectList } from './quality/SharedQcPieces';
 import {
   monthlyCollectionFor,
   buildLineOutputRecord,
   lineOutputDailyRow,
 } from '../config/monthlyLineOutput';
+// Defect photos are uploaded to Firebase Storage, not embedded in the record.
+import {
+  PHOTO_FOLDERS,
+  uploadDefectPhoto,
+  photoSrc,
+  photoFullSrc,
+  checkPhotoStorage,
+} from '../services/defectPhotos';
+
+/**
+ * The colours a QC check is recording, from its colour BOXES.
+ *
+ * The boxes are what the user edits; this is the list the record stores. Blank
+ * boxes are dropped and duplicates are folded (case-insensitively), so a check
+ * can never save "Navy, navy, " as three colours.
+ */
+export function qcColorsFromRows(rows = []) {
+  const seen = new Set();
+  const out = [];
+  (Array.isArray(rows) ? rows : []).forEach((row) => {
+    const clean = String(row || '').trim().replace(/\s+/g, ' ');
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  });
+  return out;
+}
 
 /**
  * ROBIUL GARMENTS ERP — Hourly Production.
@@ -209,11 +269,63 @@ function hoursTotal(hours) {
  */
 function qcValuesFromRow(row = {}) {
   const values = qcMultiValues(row);
+  // The per-colour figures re-open as a map keyed by colour, which is the shape
+  // the form's own boxes read. A row stored without them just opens on blanks.
+  const colorData = {};
+  (Array.isArray(row.color_data) ? row.color_data : []).forEach((entry) => {
+    const key = String(entry?.color || entry?.name || '').trim();
+    if (!key) return;
+    // ONE ROW SHAPE. A row written by the Quality Inspection form carries the unified
+    // keys (`checked` / `alter` / `defect` / `rework`); a QC Product Check written
+    // before the unification carries `check_qty` / `alter_pcs` / `defect_pcs` /
+    // `rework_pcs` (or `total_checked` / `alter_defect_pcs`). All of them are folded
+    // into the unified keys here, so a check re-opens identically on either screen.
+    const pick = (...values) => {
+      const found = values.find((v) => v !== undefined && v !== null && v !== '');
+      return found === undefined ? '' : found;
+    };
+    colorData[key] = {
+      ...entry,
+      checked: pick(entry.checked, entry.check_qty, entry.total_checked),
+      alter: pick(entry.alter, entry.alter_pcs),
+      defect: pick(entry.defect, entry.defect_pcs, entry.alter_defect_pcs),
+      rework: pick(entry.rework, entry.rework_pcs),
+    };
+  });
   return {
     qc_processes: values.processes,
     qc_colors: values.colors,
+    qc_color_rows: [...values.colors],
+    qc_color_data: colorData,
     qc_defect_types: values.defectTypes,
+    // The detailed defect log, the proof photos and the remarks re-open with the row.
+    qc_defects: defectRowsOf(row),
+    qc_photos: Array.isArray(row.photos) ? row.photos : [],
+    qc_remarks: row.remarks ?? row.comments ?? '',
     defect_type: row.defect_type || '',
+    // The repair figures and the destinations re-open too, so an edited check keeps
+    // what it was saved with.
+    pending_repair_pcs: row.pending_repair_pcs ?? '',
+    repaired_pcs: row.repaired_pcs ?? '',
+    qc_destinations: qcDestinationsOf(row),
+    check_type: normaliseQcCheckType(row.check_type),
+    // Who took the check. A row written before the field existed carries the person
+    // on `supervisor` (the record builder mirrors it there), so falling back to that
+    // re-opens the QC Name rather than blanking it.
+    qc_name: row.qc_name || row.supervisor || '',
+    // The old Inline-only pair, reconstructed from a stored row. A row saved by the
+    // two-box layout carries both figures by name; an older row carries the
+    // OK / Alter / Defect triple, which folds back into the same two figures. The
+    // form no longer shows these boxes — they are kept so a legacy row still reads.
+    qc_total_checked: Number(row.total_checked ?? row.checked) > 0
+      ? Number(row.total_checked ?? row.checked)
+      : '',
+    qc_alter_defect: row.alter_defect_pcs !== undefined && row.alter_defect_pcs !== null
+      ? row.alter_defect_pcs
+      : (Number(row.alter_pcs) || 0) + (Number(row.defect_pcs) || 0),
+    // Rework Pcs — re-opens with the stored count so the OK figure it was computed
+    // into is reproduced exactly.
+    rework_pcs: row.rework_pcs ?? '',
   };
 }
 
@@ -232,13 +344,23 @@ function qcProcessOptionList(processSheets, order, chosen) {
 export default function HourlyTimesheet({
   defaultOpen = false,
   defaultMode,
-  // When the module hosts this form (Daily Production's Hourly tab), the header's
-  // "+ New Entry" button owns the action, so this component hides its own copy of
-  // the button rather than showing two. The standalone Hourly Production menu item
-  // keeps its own, because nothing above it hosts the action.
+  // Seeds the form's initial values. Same purpose as `defaultOpen` / `defaultMode`:
+  // a test can render a particular Check Type (and therefore a particular QC layout)
+  // without driving a click. The running app never passes it.
+  defaultEntry,
+  // When the module hosts this form (Daily Production's Hourly tab), the module's
+  // own Working Day row carries "+ New Entry" and "Download Report", so this
+  // component hides its copy rather than showing the same two actions twice. The
+  // standalone Hourly Production menu item keeps its own, because nothing above it
+  // hosts the action.
   hideHeaderActions = false,
-  // Called once with a handle ({ openNewEntry }) so a host can open this form from
-  // its own header without the form's state leaving this component.
+  // When hosted as an editor (Worker Production's Edit action), the host already
+  // names the screen and shows no report of its own, so this component's own title,
+  // day picker and the hourly sheet below the form are hidden — only the form is
+  // shown. The host's per-row Edit opens it through the `onReady` handle.
+  formOnly = false,
+  // Called once with a handle ({ openNewEntry, editRow }) so a host can open this
+  // form from its own header without the form's state leaving this component.
   onReady,
   // Called after a NEW entry is written (not an edit), with the saved row. The Daily
   // Production module uses it to close the form and switch to the Overall Summary tab,
@@ -246,6 +368,24 @@ export default function HourlyTimesheet({
   // "display the updated live breakdown immediately". A standalone Hourly Production
   // render passes nothing and behaves exactly as before.
   onSaved,
+  // Optional: the defect library the Defect Type dropdown reads (the same list the
+  // Quality Inspection form is given), so picking a type fills its Category and
+  // Severity. Absent — a standalone render — the fields stay manually editable.
+  defectLibrary: defectLibraryProp,
+  // ---- HOSTED AS A DIALOG ----
+  // The Quality Control screen opens this SAME form from its "New Inspection"
+  // button, so a QC check is entered one way wherever it is recorded. When
+  // `hostedAsDialog` is set:
+  //   - the open state is the host's (`open` + `onClose`), not a local button's;
+  //   - only the form is drawn — no Working Day bar, no daily totals;
+  //   - it starts on the QC Product Check mode;
+  //   - `onEntrySaved` is called with the saved record so the host can refresh.
+  hostedAsDialog = false,
+  open: hostedOpen,
+  onClose,
+  // Sent by the host when it is opened to CORRECT an existing check.
+  editingEntry,
+  onEntrySaved,
 } = {}) {
   const { getData, addEntry, deleteEntry, updateEntry, setRaw } = useData();
   const { isAdmin } = useRole();
@@ -259,6 +399,16 @@ export default function HourlyTimesheet({
   const { user } = useAuth() || {};
 
   const rows = getData('hourly-timesheet-rows');
+  // A caller that holds the library (Daily Production does) supplies it; otherwise
+  // it is read from the shared store under the same key, so a standalone render
+  // still auto-fills Category and Severity.
+  const storedDefectLibrary = getData('defectCategories');
+  const defectLibrary = useMemo(
+    () => (Array.isArray(defectLibraryProp) && defectLibraryProp.length > 0
+      ? defectLibraryProp
+      : (Array.isArray(storedDefectLibrary) ? storedDefectLibrary : [])),
+    [defectLibraryProp, storedDefectLibrary],
+  );
   const employees = getData('employees');
   const orders = getData(COLLECTIONS.ORDERS);
   const processSheets = getData(COLLECTIONS.PROCESS_SHEETS);
@@ -270,7 +420,14 @@ export default function HourlyTimesheet({
   // `defaultOpen` / `defaultMode` exist so a test can render the form — and a
   // particular mode — without driving a click, which a static render cannot do.
   // The running app never passes them, so the form still opens closed on Hourly.
-  const [showForm, setShowForm] = useState(defaultOpen);
+  // A DIALOG HOST owns the open state instead (see `hostedAsDialog`).
+  const [localShowForm, setShowForm] = useState(defaultOpen);
+  const showForm = hostedAsDialog ? Boolean(hostedOpen) : localShowForm;
+  const closeForm = () => {
+    reset();
+    setShowForm(false);
+    onClose?.();
+  };
   // When non-null, the form is EDITING that row rather than adding a new one. The
   // row's id is kept so `submit` can update in place instead of appending, which
   // is what the table's Edit button needs.
@@ -288,13 +445,18 @@ export default function HourlyTimesheet({
   // that needs fixing rather than leaving the reader to find it.
   const orderRef = useRef(null);
   const [entry, setEntry] = useState({
+    ...defaultEntry,
     date: todayKey(),
-    employee: '',
-    style: '',
-    order_no: '',
+    employee: defaultEntry?.employee ?? '',
+    style: defaultEntry?.style ?? '',
+    orderId: defaultEntry?.orderId ?? defaultEntry?.order_id ?? '',
+    order_id: defaultEntry?.orderId ?? defaultEntry?.order_id ?? '',
+    order_no: defaultEntry?.order_no ?? '',
     // WHICH KIND OF ENTRY THIS IS. The four modes share one form; this key decides
     // which fields are shown and which record is written. `hourly` is the default.
-    entryMode: defaultMode || DEFAULT_ENTRY_MODE,
+    // A DIALOG HOST always starts on the QC Product Check — that is the form the
+    // Quality Control screen's "New Inspection" button opens.
+    entryMode: (hostedAsDialog ? 'qc' : defaultMode) || DEFAULT_ENTRY_MODE,
     // SEVERAL processes may run in one entry now, so this is a list.
     processes: [],
     // Which hours are being recorded — chosen, not always the whole day. In DAY
@@ -332,22 +494,126 @@ export default function HourlyTimesheet({
     line_no: '',
     supervisor: '',
     // ---- QC Product Check ----
-    // Only shown in the `qc` mode. `total_checked` is DERIVED (ok + alter +
-    // defect), never typed — see `computeQcTotals`.
-    ok_pcs: '',
-    alter_pcs: '',
-    defect_pcs: '',
+    // Only shown in the `qc` mode. Every inspection point (Inline / End Line /
+    // Final QC) types the same figures on the colour cards, and the OK count and
+    // both percentages are derived from them (see `computeQcFive`).
+    // The old Inline-only pair is still read, so a check saved before the layouts
+    // were unified re-opens with its figures intact.
+    qc_total_checked: defaultEntry?.qc_total_checked ?? '',
+    qc_alter_defect: defaultEntry?.qc_alter_defect ?? '',
+    // Kept because every QC reader and the record builder use this split; the submit
+    // path fills them in from the colour cards, so nothing downstream changes shape.
+    ok_pcs: defaultEntry?.ok_pcs ?? '',
+    alter_pcs: defaultEntry?.alter_pcs ?? '',
+    defect_pcs: defaultEntry?.defect_pcs ?? '',
+    // The FIFTH box of the entry layout: pieces sent back for rework / re-check.
+    // Typed by the QC, like Alter and Defect, and taken off OK Pcs with them (see
+    // `computeQcFive`).
+    rework_pcs: defaultEntry?.rework_pcs ?? '',
+    // HOW MANY PIECES WENT THROUGH THE TABLE — the one figure the QC types for the
+    // totals. OK Pcs / Check Complete is what is left after Alter, Defect / Reject
+    // AND Rework are subtracted from it (see `computeQcFive`).
+    qc_check_qty: defaultEntry?.qc_check_qty ?? defaultEntry?.check_qty ?? '',
     // A check may name SEVERAL processes, colours and defect types — a line running
     // three colours can produce a skip stitch on two of them at once — so each is a
     // LIST. Stored as the comma-separated string every existing QC reader prints; see
     // `buildQcRecord`. All three are OPTIONAL.
-    qc_processes: [],
-    qc_colors: [],
+    // SEEDED from `defaultEntry` when a caller supplies them (a re-opened row, or a
+    // test): without the seed, the reset below would throw away the colours and their
+    // figures that were just read for it.
+    qc_processes: splitValues(defaultEntry?.qc_processes),
+    qc_colors: qcColorsFromRows(splitValues(defaultEntry?.qc_colors)),
+    // Kept in step with `qc_colors` — the record builder reads the rows, so they
+    // must hold exactly what the multi-select ticked (see `setQcColors`).
+    qc_color_rows: qcColorsFromRows(splitValues(defaultEntry?.qc_colors)),
+    // The per-colour check figures: one entry per colour ticked in the Color
+    // multi-select, keyed by the colour name. `{ [color]: { ...figures } }`.
+    qc_color_data: (() => {
+      // `color_data` is the record's name; `qc_color_data` is the form's own. A
+      // caller (a test, or `editRow` re-opening a stored row) may supply either.
+      const raw = defaultEntry?.color_data ?? defaultEntry?.qc_color_data;
+      if (!raw) return {};
+      if (!Array.isArray(raw)) return { ...raw };
+      return raw.reduce((acc, row) => {
+        const key = String(row?.color || '').trim();
+        if (key) acc[key] = { ...row };
+        return acc;
+      }, {});
+    })(),
     qc_defect_types: [],
+    // ---- Defects found, proof photos and remarks ----
+    // One row per fault the check found (type / pieces / note), the attached proof
+    // images, and the supervisor's free-text comments. All three are optional.
+    // A caller may seed the rows under the form's own key (`qc_defects`) or the
+    // record's (`defects`), so both are read.
+    qc_defects: defectRowsOf({ defects: defaultEntry?.qc_defects ?? defaultEntry?.defects }),
+    qc_photos: Array.isArray(defaultEntry?.qc_photos) ? defaultEntry.qc_photos
+      : (Array.isArray(defaultEntry?.photos) ? defaultEntry.photos : []),
+    qc_remarks: defaultEntry?.qc_remarks ?? defaultEntry?.remarks ?? defaultEntry?.comments ?? '',
+    // WHERE the check was taken: 'Inline Check' or 'End Line Check'. Sits
+    // beside Order No.
+    //
+    // BLANK by default. Until one is chosen there is no QC layout to show (see
+    // `qcLayout`), so the section opens on a placeholder rather than guessing which
+    // set of boxes the supervisor meant. The value above is used when a caller
+    // explicitly seeds one (tests, or a re-opened row).
+    check_type: defaultEntry?.check_type ?? '',
+    // ---- Body Reject / Repair Check ----
+    // Box 1 is FETCHED (see `pendingRepairPcs`), box 2 is typed, box 3 is derived.
+    pending_repair_pcs: '',
+    repaired_pcs: defaultEntry?.repaired_pcs ?? '',
+    // ---- Destination routing for the OK pieces ----
+    // The checkboxes only. The quantity is DERIVED from the layout's own boxes
+    // (`okPcsForDestination`), so it is never typed and cannot disagree with them.
+    qc_destinations: defaultEntry?.qc_destinations ?? [],
+    // WHO took the check: a name from Manpower Management whose designation is QC
+    // (see `qcStaffNames`). Stored on the record as `qc_name`.
+    qc_name: '',
     // Retained under their original names so a row re-opened from storage, and the
     // single-value readers that already exist, still find what they expect.
     defect_type: '',
   });
+
+  // ---- HOSTED AS A DIALOG: OPEN / CLOSE / EDIT ----
+  // The host owns the open state, so opening the dialog starts a FRESH entry (or
+  // loads the row it was opened to correct) and closing leaves the form clean for
+  // the next check. Each form keeps its own state; nothing is shared.
+  useEffect(() => {
+    if (!hostedAsDialog) return;
+    if (!hostedOpen) return;
+    setFieldError({ field: '', message: '' });
+    if (editingEntry) {
+      editRow(editingEntry);
+      return;
+    }
+    setEditingId(null);
+    // A fresh check: today, the QC mode, nothing typed. The order is kept only when
+    // the caller seeded one (`defaultEntry.order_no`), so the dialog can open on a
+    // particular order without a click.
+    setEntry((prev) => ({
+      ...prev,
+      date: todayKey(),
+      entryMode: 'qc',
+      checkedQty: '',
+      defectQty: '',
+      reworkQty: '',
+      rejectQty: '',
+      qc_total_checked: '',
+      qc_alter_defect: '',
+      qc_check_qty: '',
+      alter_pcs: '',
+      defect_pcs: '',
+      ok_pcs: '',
+      qc_colors: [],
+      qc_color_rows: [],
+      qc_color_data: {},
+      qc_defects: [],
+      qc_photos: [],
+      qc_remarks: '',
+      qc_destinations: [],
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hostedAsDialog, hostedOpen, editingEntry]);
 
   // Processes added on the fly through the dropdown's "Add Other Process" box.
   // Held in state so they appear in the list immediately; they are appended to the
@@ -410,6 +676,30 @@ export default function HourlyTimesheet({
     [directory, employees],
   );
 
+  /**
+   * The QC staff the QC Product Check mode offers — "QC Name".
+   *
+   * Read from the SAME Manpower Management roster (Line Deployment) the supervisor
+   * list reads, filtered strictly on the QC designation, so an operator is never
+   * offered as the person who signed off an inspection. See `qcStaffNames`.
+   */
+  const qcNameOptions = useMemo(
+    () => [
+      // The DEFAULT entry, styled as the field's own value — the same shape the Order
+      // No box uses ("Select Order No") and the Check Type select uses ("Select check
+      // type"), so all three dropdowns read alike.
+      //
+      // Its value is the same text as its label, NOT the empty string. `SearchableSelect`
+      // treats an empty value as "nothing chosen" and falls back to its generic "Select…"
+      // hint, so an empty-valued default showed a truncated grey label instead of the
+      // box's own text. Choosing this entry sets the field back to the default, which
+      // is how a picked name is UN-picked.
+      { value: 'Select QC name', label: 'Select QC name', isClear: true },
+      ...qcStaffNames(directory, employees).map((name) => ({ value: name, label: name })),
+    ],
+    [directory, employees],
+  );
+
   // ---- Order / process wiring ------------------------------------------------
 
   /**
@@ -427,23 +717,24 @@ export default function HourlyTimesheet({
    */
   const orderOptions = useMemo(
     () => [
-      { value: '', label: 'Select Order No', hint: '', order: null, isClear: true },
-      ...selectableOrders(orders)
-        .filter((o) => o.order_no || o.orderNo)
-        .map((o) => ({
-          value: o.order_no || o.orderNo,
-          label: o.order_no || o.orderNo,
-          hint: [o.style, o.buyer, o.qty ? `${o.qty} pcs` : ''].filter(Boolean).join(' · '),
-          order: o,
-        })),
+      { value: '', label: 'Select style...', hint: '', order: null, isClear: true },
+      ...styleSelectorOptions(selectableOrders(orders)),
     ],
     [orders],
   );
 
   const currentOrder = useMemo(
-    () => findOrderByStyle(orders, entry.order_no) || {},
-    [orders, entry.order_no],
+    () => findOrderForRecord(orders, entry) || findOrderByStyle(orders, entry.order_no) || {},
+    [orders, entry],
   );
+  const selectedOrderOption = orderOptions.find((option) => (
+    String(option.order?.id ?? option.order?.orderId ?? '') === String(entry.orderId || entry.order_id || '')
+    && Boolean(entry.orderId || entry.order_id)
+  )) || orderOptions.find((option) => (
+    option.order
+    && String(option.order.order_no || option.order.orderNo || '') === String(entry.order_no || '')
+    && (!entry.style || String(option.order.style || option.order.styleNo || '') === String(entry.style))
+  ));
 
   /**
    * The targets the chosen order's Process Sheet states, for a Total Line Output
@@ -624,6 +915,225 @@ export default function HourlyTimesheet({
     defectPcs: entry.defect_pcs,
   });
 
+
+  /**
+   * WHICH QC LAYOUT this check uses, decided by the Check Type:
+   *
+   *   'blank'  no check type picked yet  -> nothing to fill
+   *   'line'   Inline Check             -> TWO boxes (Total QC Check,
+   *                                       Alter / Defect Pcs) in the main row and
+   *                                       in every colour card
+   *   'table'  End Line / Final QC      -> FIVE boxes (Total Check Quantity, Alter,
+   *                                       Defect / Reject, Rework / Re-check,
+   *                                       OK Pcs / Check Complete)
+   *
+   * Anything unrecognised reads as 'blank', so an older row or a hand-edited value
+   * never turns a layout on by accident. */
+  // A repair row keeps its own layout even though it is no longer one of the three
+  // options the dropdown offers (see `QC_CHECK_TYPE_REPAIR`).
+  const qcLayout = entry.check_type === QC_CHECK_TYPE_REPAIR
+    ? 'repair'
+    : !QC_CHECK_TYPES.some((t) => t.value === entry.check_type)
+      ? 'blank'
+      : entry.check_type === QC_CHECK_TYPE_LINE ? 'line' : 'table';
+
+  /** The repair pass's three figures: un-repaired, repaired, balance. */
+  const qcRepair = qcRepairState({
+    pending: entry.pending_repair_pcs,
+    repaired: entry.repaired_pcs,
+  });
+
+  /**
+   * The un-repaired pieces carried over from earlier QC checks.
+   *
+   * Read from the same quality-control collection every QC screen writes, scoped to
+   * this order (and style when the order is not known yet). Box 1 of the repair
+   * layout is that figure — the QC does not type it.
+   */
+  const pendingRepairPcs = useMemo(() => qcPendingRepairPcs(
+    getData(QC_COLLECTION),
+    { order_no: entry.order_no, style: entry.style || currentOrder.style, date: entry.date },
+  ), [getData, entry.order_no, entry.style, entry.date, currentOrder.style]);
+
+  /**
+   * The colours this check has ticked in the Color multi-select, in the order they
+   * were ticked. Each one gets its OWN entry boxes in the QC grid, so a check that
+   * ran three colours records three sets of figures (see `entry.qc_color_data`).
+   *
+   * Declared here, above every figure that sums over the colours, because the
+   * totals below are computed during render and would otherwise read it before it
+   * exists.
+   */
+  // Whatever the selected order calls its colours — a name, a number or a code —
+  // each one gets its own entry block. Nothing is filtered out here: the order's own
+  // colour list is the source of truth, exactly as the brief asks.
+  const qcColorRows = qcColorsFromRows(asList(entry.qc_colors));
+
+  /**
+   * The "Defects Found" rows, the proof photos and the remarks of this check.
+   *
+   * The rows are the detailed log behind the Alter / Defect counts: one row per
+   * fault, with its own quantity and note. `qcDefectPieces` is their total, shown
+   * in the section header so the log and the counts can be compared at a glance.
+   */
+  // The rows are OBJECTS, so they are read as an array — `asList` would stringify
+  // each one and lose its fields.
+  const qcDefectRows = Array.isArray(entry.qc_defects) ? entry.qc_defects : [];
+  const qcDefectPieces = qcDefectRows.reduce((sum, row) => sum + (Number(row?.qty) || 0), 0);
+  const qcPhotos = Array.isArray(entry.qc_photos) ? entry.qc_photos : [];
+  // The hidden file input behind "Attach photo".
+  const qcPhotoRef = useRef(null);
+  // The upload queue: one row per picked file while it is compressed and sent, so
+  // a slow connection shows exactly which image is in flight.
+  const [qcUploading, setQcUploading] = useState(false);
+  const [qcUploads, setQcUploads] = useState([]);
+  // Whether photo storage is configured (`null` = not answered yet). The actual
+  // upload uses Firebase Storage's SDK and reports request failures on the form.
+  const [qcStorageReady, setQcStorageReady] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    checkPhotoStorage().then((result) => {
+      if (!cancelled) setQcStorageReady(result);
+    });
+    return () => { cancelled = true; };
+  }, [showForm]);
+
+  /** The colour figure of one field, summed across every ticked colour. */
+  function colorSum(field) {
+    return qcColorRows.reduce((sum, color) => sum + (Number(qcCardRow(color)[field]) || 0), 0);
+  }
+
+  /** Whether a colour is ticked — which decides WHERE the figures are typed. */
+  const hasColors = qcColorRows.length > 0;
+
+  /**
+   * THE CHECK'S FIGURES — from whichever entry point is active.
+   *
+   *   NO COLOUR  -> the two main boxes (`qc_check_qty` / `qc_alter_defect`)
+   *   A COLOUR   -> the sum of the colour cards
+   *
+   * The two never both count: with a colour ticked the main boxes are locked and
+   * display this same sum, so a figure is written once. OK Pcs is derived by the one
+   * formula (see `computeQcFive`):
+   *
+   *   OK Pcs = Total Check Quantity - (Alter + Defect / Reject + Rework)
+   */
+  const qcFive = hasColors
+    ? computeQcFive({
+      totalChecked: colorSum('checked'),
+      alterPcs: colorSum('alter'),
+      defectPcs: colorSum('defect'),
+      reworkPcs: colorSum('rework'),
+    })
+    : computeQcFive({
+      totalChecked: entry.qc_check_qty,
+      alterPcs: entry.qc_alter_defect,
+      reworkPcs: entry.rework_pcs,
+    });
+
+  /**
+   * The OK pieces this check produces — what "OK Pcs to Send" fills itself with.
+   *
+   * A QC check passes whatever it inspected that is not alter/defect, so the figure is
+   * derived from the layout on screen, never typed into a second place that could drift
+   * from the boxes above it:
+   *   table  -> Total Pcs OK / Check Complete  (every inspection point)
+   *   repair -> the pieces repaired (they go back into the pool)
+   * The destination ledger only ever receives OK pieces, so a negative or empty state
+   * is 0.
+   */
+  const okPcsForDestination = Math.max(0, Math.round(
+    qcLayout === 'table'
+      ? qcFive.okPcs
+      : qcLayout === 'repair'
+        ? Math.max(0, Number(entry.repaired_pcs) || 0)
+        : 0,
+  ));
+
+  /**
+   * The destination summary under the box.
+   *
+   *   routed / achievement  what this order has already sent to that department up to
+   *                         today, plus the OK pieces of this check
+   *   pending               order PO qty − that achievement
+   *
+   * Wash and delivery read DIFFERENT ledgers, so each ticked destination is summarised
+   * from its own rows; when both are ticked the figures shown are the one the user
+   * asked about last — a single line per department would bury the one being worked on.
+   * The active destination follows the tick order, so a ticked box is always reflected.
+   */
+  /**
+   * The destinations THIS check type offers.
+   *
+   *   Final QC Check -> Ready to Packing / Ready to Warehouse
+   *   every other    -> Ready for Wash / Ready for Delivery
+   *
+   * The list is also the filter for what is stored: a destination left over from
+   * another check type is never routed, so switching the Check Type cannot send
+   * pieces to a department the inspection point does not feed.
+   */
+  const qcDestinations = qcDestinationsForCheckType(entry.check_type);
+  const activeDestinations = entry.qc_destinations.filter(
+    (key) => qcDestinations.some((d) => d.value === key),
+  );
+
+  const destinationKey = activeDestinations[activeDestinations.length - 1] || '';
+  const destinationSummary = (() => {
+    const destination = qcDestinations.find((d) => d.value === destinationKey);
+    if (!destination) return { label: '', routed: 0, achievement: 0, orderQty: 0, pending: 0 };
+    // EVERY row already in that department's ledger for this order is the running
+    // total — a date filter here would hide yesterday's wash as soon as the check is
+    // back-dated, which is exactly when the QC is trying to see the whole picture.
+    const totals = qcDestinationTotals({
+      rows: getData(destination.collection),
+      order_no: entry.order_no || currentOrder.order_no,
+      poQty: entry.poQty || currentOrder.qty || currentOrder.qtyPcs || currentOrder.orderQty,
+      include: okPcsForDestination,
+    });
+    // ACHIEVEMENT = what the order had already routed to this department + the OK pcs
+    // of the check being made now. Stated explicitly rather than read off `totals`,
+    // so the card can never show the previous total on its own.
+    const achievement = totals.routed + okPcsForDestination;
+    return {
+      label: destination.label,
+      routed: totals.routed,
+      achievement,
+      orderQty: totals.orderQty,
+      pending: totals.orderQty > 0 ? Math.max(0, totals.orderQty - achievement) : 0,
+    };
+  })();
+
+  const destinationQty = okPcsForDestination;
+
+  /**
+   * The automatic destination the SELECTED ORDER implies, and the label to explain
+   * it. Read from the same order the form already resolves, so the note under the
+   * checkboxes always describes the order actually on screen. `''` when the order
+   * carries no Wash / Non-Wash value — then nothing was auto-ticked and there is
+   * nothing to explain.
+   */
+  // The order's wash / non-wash default only applies to the wash / delivery pair;
+  // a Final QC Check routes to packing / warehouse, so it gets no auto-tick.
+  const autoDestination = qcDestinations.some((d) => d.value === qcDestinationForOrder(currentOrder))
+    ? qcDestinationForOrder(currentOrder)
+    : '';
+  const autoWashType = String(currentOrder?.wash_type ?? currentOrder?.washType ?? '').trim();
+  const autoDestinationLabel = qcDestinations.find((d) => d.value === autoDestination)?.label || '';
+  // True only while the ticked boxes still ARE the automatic choice, so the note
+  // under them never describes a selection the user has since changed.
+  const autoStillInEffect = Boolean(autoDestination)
+    && activeDestinations.length === 1
+    && activeDestinations[0] === autoDestination;
+
+  /** The four-box figures, with Total Checked derived from the other three.
+      (Kept for the older render tests and any caller that still reads it; the
+      table layout now renders `qcFive`.) */
+  const qcFour = computeQcTotals({
+    okPcs: entry.ok_pcs,
+    alterPcs: entry.alter_pcs,
+    defectPcs: entry.defect_pcs,
+  });
+
   /**
    * Whether an Order No has been chosen.
    *
@@ -694,6 +1204,8 @@ export default function HourlyTimesheet({
     });
     return options;
   }, [orderSelected, currentOrder, entry.qc_colors, addedColors]);
+
+
 
   /**
    * The defect types a QC check offers: the standard list, anything added by hand on an
@@ -886,12 +1398,14 @@ export default function HourlyTimesheet({
    * working afterwards: the custom "Type custom color..." + "+ Add" row is still there,
    * it simply no longer pre-populates the cleared order's colours.
    */
-  function selectOrder(orderNo) {
-    const cleanOrderNo = String(orderNo || '').trim();
+  function selectOrder(selection) {
+    const cleanSelection = String(selection || '').trim();
     // No order: an explicit RESET. Everything derived from the order is cleared.
-    if (!cleanOrderNo) {
+    if (!cleanSelection) {
       setEntry((prev) => ({
         ...prev,
+        orderId: '',
+        order_id: '',
         order_no: '',
         style: '',
         processes: [],
@@ -900,18 +1414,33 @@ export default function HourlyTimesheet({
         colors: [],
         qc_processes: [],
         qc_colors: [],
+        qc_color_rows: [],
+        qc_color_data: {},
+        // The routing default came from the order, so it goes with it.
+        qc_destinations: [],
       }));
       setFieldError((prev) => (prev.field === 'order_no' ? { field: '', message: '' } : prev));
       return;
     }
 
-    const order = orderOptions.find((o) => String(o.value) === String(orderNo))?.order || {};
+    const order = orderOptions.find((option) => option.value === cleanSelection)?.order
+      || findOrderBySelection(orders, cleanSelection)
+      || {};
+    const cleanOrderNo = String(order.order_no || order.orderNo || '').trim();
+    // AUTO-ROUTING. The order decides where its OK pieces go by default: a Wash
+    // order is ticked for Ready for Wash, a Non-Wash order for Ready for Delivery.
+    // The tick is only a STARTING POINT — both boxes stay editable, so the user
+    // can change or clear it for this entry without touching the order master.
+    // `null` (an order with no wash_type) leaves the boxes exactly as they are.
+    const autoDestination = qcDestinationForOrder(order);
     const validOps = processNamesForStyle(processSheets, {
       style: order.style || '',
-      order_no: order.order_no || orderNo || '',
+      order_no: cleanOrderNo,
     });
     setEntry((prev) => ({
       ...prev,
+      orderId: order.id || order.orderId || '',
+      order_id: order.id || order.orderId || '',
       order_no: cleanOrderNo,
       style: order.style || '',
       processes: prev.processes.filter((p) => validOps.includes(p)),
@@ -921,7 +1450,17 @@ export default function HourlyTimesheet({
       // colour the supervisor just chose is never silently discarded.
       ...(String(prev.order_no || '') === cleanOrderNo
         ? {}
-        : { colors: [], qc_processes: [], qc_colors: [] }),
+        : { colors: [], qc_processes: [], qc_colors: [], qc_color_rows: [], qc_color_data: {} }),
+      ...(autoDestination && String(prev.order_no || '') !== cleanOrderNo
+        ? { qc_destinations: [autoDestination] }
+        : {}),
+      // An order that carries NO Wash / Non-Wash value gets no default of its own,
+      // so a tick left over from the PREVIOUS order is cleared rather than carried
+      // across — routing one order's pieces on another order's rule would be wrong.
+      // Re-picking the SAME order still keeps whatever the user chose.
+      ...(!autoDestination && String(prev.order_no || '') !== cleanOrderNo
+        ? { qc_destinations: [] }
+        : {}),
     }));
   }
 
@@ -1121,6 +1660,209 @@ export default function HourlyTimesheet({
         }
       }
     }
+    // A newly typed colour is also TICKED, so it joins the selection and gets its
+    // own entry box in the QC grid rather than only appearing in the list.
+    setEntry((prev) => {
+      const rows = qcColorsFromRows(asList(prev.qc_colors));
+      if (rows.some((r) => r.toLowerCase() === chosen.toLowerCase())) return prev;
+      const next = [...rows, chosen];
+      return { ...prev, qc_colors: next, qc_color_rows: next };
+    });
+  }
+
+  /**
+   * The QC colour selection.
+   *
+   * `qc_colors` is the multi-select's own list of chosen colours; `qc_color_rows`
+   * is kept in step with it so the record builder (which reads the rows first)
+   * always saves exactly what was ticked. The colours name what was inspected;
+   * the figures are typed once, in the two boxes — see `qcFive`.
+   */
+  function setQcColors(list) {
+    const rows = qcColorsFromRows(Array.isArray(list) ? list : splitValues(list));
+    setEntry((prev) => ({ ...prev, qc_colors: rows, qc_color_rows: rows }));
+    if (rows.length > 0) {
+      setFieldError((prev) => (prev.field === 'qc_colors' ? { field: '', message: '' } : prev));
+    }
+  }
+
+
+
+  /**
+   * ONE of the two main figures — Total QC Check or Alter / Defect Pcs — written to
+   * the entry's own boxes. Used only while NO colour is ticked: with a colour the
+   * cards are the entry point and these boxes are locked.
+   */
+  function setQcFigure(field, value) {
+    const clean = String(value ?? '').replace(/[^\d.]/g, '');
+    const parts = clean.split('.');
+    const normalised = parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('')}` : clean;
+    setEntry((prev) => ({ ...prev, [field]: normalised }));
+    setFieldError((prev) => (prev.field === 'qc' ? { field: '', message: '' } : prev));
+  }
+
+  /**
+   * ONE COLOUR'S CARD FIGURES, under the SAME four keys on both QC forms.
+   *
+   * The Quality Inspection form stores a colour row as `{ checked, alter, defect,
+   * rework }`; this form used to store the same figures as `check_qty` /
+   * `alter_pcs` / `defect_pcs` / `rework_pcs` (and, on the Inline layout, as
+   * `total_checked` / `alter_defect_pcs`). Two spellings for one record is what let
+   * the two screens disagree, so the shared card always reads and writes the
+   * unified keys — and the old spellings are still read, so a check saved before
+   * the unification re-opens with its figures intact.
+   *
+   * `setQcColorValue` writes the unified key AND mirrors it into the legacy one for
+   * the layout on screen, so every existing reader keeps working unchanged.
+   */
+  function qcCardRow(color) {
+    const data = (entry.qc_color_data || {})[color] || {};
+    const pick = (...values) => {
+      const found = values.find((v) => v !== undefined && v !== null && v !== '');
+      return found === undefined ? '' : found;
+    };
+    return {
+      checked: pick(data.checked, data.check_qty, data.total_checked),
+      alter: pick(data.alter, data.alter_pcs),
+      // The Inline layout historically typed ONE combined "Alter / Defect" box.
+      // It opens in the Defect / Reject column, and Alter starts empty, so the
+      // combined figure is never counted twice.
+      defect: pick(data.defect, data.defect_pcs, data.alter_defect_pcs),
+      rework: pick(data.rework, data.rework_pcs),
+    };
+  }
+
+  /**
+   * One figure of one colour's check boxes — `qc_color_data[color][field]`.
+   * On save the shared totals are taken from these boxes (see `onSubmit`), so the
+   * check's own summary never disagrees with what was typed per colour.
+   */
+  function setQcColorValue(color, field, value) {
+    const key = String(color || '').trim();
+    if (!key) return;
+    // A NUMBER box must be empty or a number, never a string with stray characters.
+    // `type="number"` still hands back "" for a half-typed value ("-", "1e"), and
+    // keeping that string made the box fight the browser: a cleared field could be
+    // restored with its old "0" in front, so "15" arrived as "015".
+    const clean = String(value ?? '').replace(/[^\d.]/g, '');
+    const parts = clean.split('.');
+    const normalised = parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('')}` : clean;
+    // THE LEGACY SPELLING for the layout on screen, so every reader that still asks
+    // for `check_qty` / `alter_pcs` / `total_checked` finds the figure where it
+    // expects it. The unified key is always written too — that is the record's shape.
+    // Every inspection point now writes the same legacy spelling (the one the
+    // colour cards have always used); the old Inline-only `total_checked` /
+    // `alter_defect_pcs` keys are still READ by `qcCardRow`, so a check saved
+    // before the layouts were unified re-opens with its figures intact.
+    const legacy = {
+      checked: 'check_qty',
+      alter: 'alter_pcs',
+      defect: 'defect_pcs',
+      rework: 'rework_pcs',
+    }[field];
+    setEntry((prev) => {
+      const data = { ...(prev.qc_color_data || {}) };
+      const nextRow = { ...(data[key] || {}), [field]: normalised };
+      if (legacy && legacy !== field) nextRow[legacy] = normalised;
+      data[key] = nextRow;
+      return { ...prev, qc_color_data: data };
+    });
+    // Typing a figure answers the "enter at least one" check, exactly like the
+    // shared boxes do — otherwise the error tip stayed up while the user typed.
+    setFieldError((prev) => (prev.field === 'qc' ? { field: '', message: '' } : prev));
+  }
+
+  /**
+   * The "Defects Found" rows of this check.
+   *
+   * One row per fault, in the SAME four fields the Quality Inspection form records:
+   * Defect Type, Category, Severity and Qty. The rows are the detailed log behind the
+   * Alter / Defect counts, and they are stored on the record as `defects` (see
+   * `buildQcRecord`).
+   */
+  function addQcDefectRow() {
+    setEntry((prev) => ({
+      ...prev,
+      qc_defects: [...(Array.isArray(prev.qc_defects) ? prev.qc_defects : []), blankDefectRow()],
+    }));
+  }
+
+  function setQcDefectRow(index, patch) {
+    setEntry((prev) => {
+      const rows = [...(Array.isArray(prev.qc_defects) ? prev.qc_defects : [])];
+      if (!rows[index]) return prev;
+      const next = { ...rows[index], ...patch };
+      // Picking a defect type fills its Category and Severity from the defect
+      // library, exactly as the Quality Inspection form does — the two fields stay
+      // editable, so a fault the library classifies differently can be corrected.
+      if (patch.name) {
+        const entry = defectLibrary.find((d) => d.name === patch.name);
+        if (entry) {
+          next.category = entry.category || next.category || '';
+          next.severity = entry.severity || next.severity || 'Major';
+        }
+      }
+      rows[index] = next;
+      return { ...prev, qc_defects: rows };
+    });
+  }
+
+  function removeQcDefectRow(index) {
+    setEntry((prev) => ({
+      ...prev,
+      qc_defects: (Array.isArray(prev.qc_defects) ? prev.qc_defects : []).filter((_, i) => i !== index),
+    }));
+  }
+
+  /**
+   * Attaches inspection proof images — uploaded to Firebase Storage.
+   *
+   * Each file is downscaled on the client, uploaded, and recorded with the
+   * download URL it returns. Nothing base64 is written into the QC record, so the
+   * check document stays small whatever the photo's size, and the Quality Control
+   * screen reads the same URL.
+   *
+   * Progress is tracked per file; a failure is reported against THAT file and the
+   * remaining uploads continue, so one bad image never loses the batch.
+   */
+  async function onQcPhotoPicked(event) {
+    const files = [...(event.target.files || [])].slice(0, 3);
+    // Let the same file be picked again after a removal.
+    event.target.value = '';
+    if (!files.length) return;
+    setFieldError((prev) => (prev.field === 'qc_photos' ? { field: '', message: '' } : prev));
+    setQcUploading(true);
+    setQcUploads(files.map((file) => ({ name: file.name, status: 'uploading', percent: 0 })));
+    try {
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index];
+        const result = await uploadDefectPhoto(file, {
+          folder: PHOTO_FOLDERS.qc,
+          reference: [entry.order_no, entry.check_type, entry.date].filter(Boolean).join(' | '),
+          onProgress: (percent) => setQcUploads((prev) => prev.map((row, i) => (
+            i === index ? { ...row, percent } : row
+          ))),
+        });
+        setQcUploads((prev) => prev.map((row, i) => (i === index
+          ? { ...row, status: result.ok ? 'done' : 'error', percent: result.ok ? 100 : row.percent, error: result.error || '' }
+          : row)));
+        if (result.ok) {
+          setEntry((prev) => ({
+            ...prev,
+            qc_photos: [...(Array.isArray(prev.qc_photos) ? prev.qc_photos : []), result.photo],
+          }));
+        } else {
+          setFieldError({ field: 'qc_photos', message: result.error });
+        }
+      }
+    } finally {
+      setQcUploading(false);
+    }
+  }
+
+  /** Un-picks a colour chip: its entry box is dropped with it. */
+  function removeQcColor(name) {
+    setQcColors(asList(entry.qc_colors).filter((c) => String(c).trim().toLowerCase() !== String(name || '').trim().toLowerCase()));
   }
 
   /**
@@ -1320,11 +2062,60 @@ export default function HourlyTimesheet({
       alter_pcs: '',
       defect_pcs: '',
       defect_type: '',
+      pending_repair_pcs: '',
+      repaired_pcs: '',
+      qc_destinations: [],
+      qc_defects: [],
+      qc_photos: [],
+      qc_remarks: '',
     });
+    // The upload queue belongs to the entry being abandoned.
+    setQcUploads([]);
+    setQcUploading(false);
     // Custom slots belong to the entry being abandoned, so a fresh entry opens
     // with just the standard shift hours again.
     setAddedHourSlots([]);
     setEditingId(null);
+  }
+
+  /**
+   * Writes the OK pieces of a saved check into each destination's own ledger.
+   *
+   *   Ready for Wash       -> `send-to-washing`     (Washing Plan → Send to Washing)
+   *   Ready for Delivery   -> `ready-for-delivery`  (Delivery → Ready for Delivery)
+   *   Ready to Packing     -> `ready-for-packing`   (Final QC Check)
+   *   Ready to Warehouse   -> `ready-for-warehouse` (Final QC Check)
+   *
+   * The quantity is the one the QC stated (or the check's own OK count), and the row
+   * carries the date, style, colour and order — the columns those two screens already
+   * show — plus a pointer back to the check that routed it. Nothing is written when
+   * no destination is ticked or the quantity is zero.
+   */
+  function routeQcDestinations(record, date) {
+    if (!record) return;
+    const qty = Number(record.destination_ok_pcs) || 0;
+    if (qty <= 0) return;
+    const chosen = Array.isArray(record.destinations) ? record.destinations : [];
+    // Only the destinations THIS check type offers are routed, so a leftover tick
+    // from another check type can never write into the wrong department's ledger.
+    const allowed = qcDestinationsForCheckType(record.check_type).map((d) => d.value);
+    chosen.filter((key) => allowed.includes(key)).forEach((key) => {
+      const destination = QC_DESTINATIONS.find((d) => d.value === key);
+      if (!destination) return;
+      addEntry(destination.collection, {
+        date,
+        style: record.style || '',
+        color: record.color || '',
+        order_no: record.order_no || '',
+        ...(destination.value === 'wash'
+          ? { qty_sent: qty }
+          : { qty, date_ready: date }),
+        // Provenance: which QC check routed these pieces, so the ledger explains itself.
+        source: 'qc-check',
+        qc_check_id: record.id || '',
+        check_type: record.check_type || '',
+      });
+    });
   }
 
   /**
@@ -1345,11 +2136,14 @@ export default function HourlyTimesheet({
    *
    * The Daily Production module hosts this component and puts "+ New Entry" in its
    * own header, so it needs a way to open the form without owning its state. The
+   * Worker Production page hosts it the same way for its per-row Edit action, so
+   * the handle carries `editRow` as well — one stored row in, the same form opened
+   * on it, and Save writes that row in place rather than appending a copy. The
    * handle is re-published whenever the callback changes — the module keeps it in a
    * ref, so this settles after the first render.
    */
   useEffect(() => {
-    if (typeof onReady === 'function') onReady({ openNewEntry });
+    if (typeof onReady === 'function') onReady({ openNewEntry, editRow });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onReady]);
 
@@ -1378,6 +2172,8 @@ export default function HourlyTimesheet({
       date: row.date || todayKey(),
       employee: row.employee || '',
       style: row.style || '',
+      orderId: row.orderId || row.order_id || '',
+      order_id: row.orderId || row.order_id || '',
       order_no: row.order_no || '',
       // Re-open in the mode the row was saved as. A row without an `entry_type`
       // predates the unified form, so it is inferred from the stored shape: a DAY
@@ -1398,9 +2194,15 @@ export default function HourlyTimesheet({
       // The colours re-open as a list, from the comma-separated string the record
       // stores, so the chips come back exactly as they were ticked.
       colors: splitValues(row.color ?? row.colors),
-      ok_pcs: '',
-      alter_pcs: '',
-      defect_pcs: '',
+      // A QC check re-opens with the figures it was saved with, so an edit fixes the
+      // row instead of silently rewriting its counts to zero on save.
+      ok_pcs: row.ok_pcs ?? row.okPcs ?? '',
+      alter_pcs: row.alter_pcs ?? row.alterPcs ?? '',
+      defect_pcs: row.defect_pcs ?? row.defectPcs ?? row.defect_qty ?? '',
+      // The fifth box of the table layout re-opens with its own count.
+      rework_pcs: row.rework_pcs ?? row.reworkPcs ?? row.recheck_pcs ?? '',
+      // The quantity typed for the table layout re-opens too.
+      qc_check_qty: row.check_qty ?? row.qc_check_qty ?? row.total_checked ?? '',
       defect_type: '',
       // A QC check re-opens with its three multi-value fields restored from the record.
       // `qcMultiValues` reads BOTH the list and the joined string, so a row written
@@ -1437,6 +2239,8 @@ export default function HourlyTimesheet({
   function saveLineEntry(date) {
     const record = buildLineOutputRecord({
       date,
+      orderId: entry.orderId || entry.order_id || '',
+      order_id: entry.orderId || entry.order_id || '',
       order_no: entry.order_no || '',
       style: entry.style || currentOrder.style || '',
       line_no: entry.line_no || '',
@@ -1576,8 +2380,29 @@ export default function HourlyTimesheet({
       orderRef.current?.focus?.();
       return;
     }
-    if (qcMode && qcTotals.totalChecked <= 0) {
-      setFieldError({ field: 'qc', message: 'Enter at least one of OK, Alter or Defect pieces.' });
+    // A check type is required too: a check that does not say where it was taken
+    // cannot be compared, so the dropdown's own choices are the only valid values
+    // (a re-opened repair row keeps its own). Checked after Order No, before the
+    // figures.
+    if (qcMode && qcLayout === 'blank') {
+      setFieldError({ field: 'check_type', message: 'Please select the check type.' });
+      return;
+    }
+    // The figures for the layout that is actually on screen: every inspection point
+    // (Inline / End Line / Final QC) types its quantities in the main boxes or on the
+    // colour cards, and the repair pass asks how many were mended.
+    const qcChecked = qcFive.totalChecked;
+    if (qcMode && qcLayout === 'repair' && qcRepair.repaired <= 0) {
+      setFieldError({ field: 'qc', message: 'Enter the repaired / fixed pieces for this check.' });
+      return;
+    }
+    if (qcMode && qcLayout !== 'blank' && qcLayout !== 'repair' && qcChecked <= 0) {
+      setFieldError({
+        field: 'qc',
+        message: hasColors
+          ? 'Enter the Total Check Quantity on the color card.'
+          : 'Enter the Total QC Check pieces for this check.',
+      });
       return;
     }
     setFieldError({ field: '', message: '' });
@@ -1589,9 +2414,30 @@ export default function HourlyTimesheet({
     // quality-control collection and never to the hourly output rows — counting
     // it as output would inflate every production figure the factory reads.
     if (qcMode) {
+      // The per-colour breakdown travels with the record, so each colour's own
+      // checked / OK / alter figures can be reported separately. The check's own
+      // figures are the sum of these rows (see `qcFive`).
+      const colorData = qcColorRows.map((c) => ({ color: c, ...((entry.qc_color_data || {})[c] || {}) }));
+      const perColorTotals = colorData.reduce((acc, row) => ({
+        ok: acc.ok + (Number(row.ok_pcs) || 0),
+        alter: acc.alter + (Number(row.alter_pcs) || 0),
+        defect: acc.defect + (Number(row.defect_pcs) || 0),
+        rework: acc.rework + (Number(row.rework_pcs) || 0),
+        qty: acc.qty + (Number(row.check_qty) || 0),
+        total: acc.total + (Number(row.total_checked) || 0),
+        alterDefect: acc.alterDefect + (Number(row.alter_defect_pcs) || 0),
+        repaired: acc.repaired + (Number(row.repaired_pcs) || 0),
+      }), { ok: 0, alter: 0, defect: 0, rework: 0, qty: 0, total: 0, alterDefect: 0, repaired: 0 });
+      const hasPerColor = perColorTotals.ok || perColorTotals.alter || perColorTotals.defect
+        || perColorTotals.rework || perColorTotals.qty || perColorTotals.total
+        || perColorTotals.alterDefect || perColorTotals.repaired;
+
       const record = buildQcRecord({
         ...entry,
         date,
+        // The per-colour breakdown travels with the record, so each colour's own
+        // checked / OK / alter figures can be reported separately.
+        color_data: colorData,
         // The three multi-select fields, passed under the names the record builder
         // reads. Spread from state as lists; `buildQcRecord` joins each into the
         // comma-separated string the Quality Control screen prints, and keeps the
@@ -1599,16 +2445,68 @@ export default function HourlyTimesheet({
         processes: entry.qc_processes,
         colors: entry.qc_colors,
         defect_types: entry.qc_defect_types,
+        // The detailed defect log, the proof photos and the remarks. The record
+        // builder stores the rows as `defects` and derives the joined defect-type
+        // string from them, so the two can never disagree.
+        defects: cleanDefectRows(entry.qc_defects),
+        photos: Array.isArray(entry.qc_photos) ? entry.qc_photos : [],
+        remarks: entry.qc_remarks || '',
+        // WHICH figures were collected. The repair pass carries its un-repaired /
+        // repaired / balance triple; every inspection point (Inline / End Line /
+        // Final QC) stores the SAME five-figure shape, taken from whichever entry
+        // point was active — the main boxes, or the colour cards. An Inline Check
+        // types one combined Alter / Defect figure, which is stored as the alter
+        // bucket so every reader that prints `alter_pcs` shows it.
+        ...(qcLayout === 'repair'
+          ? {
+            pending_repair_pcs: pendingRepairPcs,
+            repaired_pcs: qcRepair.repaired,
+            // The OK pieces a repair pass frees up are the repaired ones.
+            total_checked: qcRepair.repaired,
+            ok_pcs: qcRepair.repaired,
+          }
+          : {
+            check_qty: qcFive.totalChecked,
+            ok_pcs: qcFive.okPcs,
+            alter_pcs: qcFive.alterPcs + qcFive.defectPcs,
+            defect_pcs: qcLayout === 'line' ? 0 : qcFive.defectPcs,
+            rework_pcs: qcFive.reworkPcs,
+            total_checked: qcFive.totalChecked,
+          }),
         // A QC check is recorded BY LINE, so the employee field was removed from the
         // form. The supervisor who ran the check is carried instead.
         employee: '',
-        supervisor: entry.supervisor || '',
+        supervisor: entry.qc_name || entry.supervisor || '',
+        // The OK pieces the destinations receive. Derived from the boxes on screen
+        // (`okPcsForDestination`), so it can never disagree with them.
+        ok_pcs_for_destination: okPcsForDestination,
       });
+      // The typed quantity is what was checked, "check complete" is the remainder
+      // after the fault buckets. Both are stored, so a report never has to work the
+      // subtraction out again.
+      if (qcLayout !== 'repair') {
+        Object.assign(record, {
+          check_qty: qcFive.totalChecked,
+          ok_pcs: qcFive.okPcs,
+          total_checked: qcFive.totalChecked,
+          alter_pcs: qcFive.alterPcs + qcFive.defectPcs,
+          defect_pcs: qcLayout === 'line' ? 0 : qcFive.defectPcs,
+          rework_pcs: qcFive.reworkPcs,
+        });
+      } else if (hasPerColor) {
+        Object.assign(record, { repaired_pcs: perColorTotals.repaired, total_checked: perColorTotals.repaired, ok_pcs: perColorTotals.repaired });
+      }
+      // Only the destinations this check type offers are stored, so switching the
+      // Check Type cannot leave a tick that belongs to another inspection point.
+      record.destinations = activeDestinations;
+      record.qc_destinations = activeDestinations;
+      record.color_data = colorData;
+      let saved = null;
       if (editingId) {
         updateEntry(QC_COLLECTION, editingId, record);
         setNotice(`QC check updated — ${record.total_checked} pcs checked.`);
       } else {
-        addEntry(QC_COLLECTION, record);
+        saved = addEntry(QC_COLLECTION, record);
         setNotice(`QC check saved — ${record.total_checked} pcs checked, ${record.defect_pcs} defect.`);
       }
       // ---- The ERP mirror ----
@@ -1624,12 +2522,25 @@ export default function HourlyTimesheet({
       // network is down: the local record is the one the floor's screens read, and
       // the mirror is an enhancement. A refusal is therefore swallowed rather than
       // shown, and `save` already audits the change when it does land.
-      void mirrorQcToErp(record);
+      const sourceLocalId = editingId ?? saved?.id;
+      void mirrorQcToErp(sourceLocalId === undefined || sourceLocalId === null
+        ? record
+        : { ...record, sourceLocalId: String(sourceLocalId) });
+      // ---- Destination routing for the OK pieces ----
+      // Each ticked destination gets one row in ITS OWN department ledger, so the
+      // Washing Plan and Ready for Delivery screens show the pieces without anyone
+      // re-entering them. Written through the same `addEntry` every screen uses.
+      routeQcDestinations(editingId ? { ...record, id: editingId } : saved, date);
       // A NEW check jumps the host to the Overall Summary like any other new entry.
       // An edit stays put, so the supervisor keeps their place in the row they fixed.
       if (!editingId) notifySaved(record, { mode: 'qc' });
+      // The Quality Control screen opens this form as a dialog, so it is told the
+      // saved record and closes the dialog itself — the same form, the same record,
+      // whether the check was entered here or on the Daily Production tab.
+      onEntrySaved?.(editingId ? { ...record, id: editingId } : saved);
       reset();
       setShowForm(false);
+      onClose?.();
       return;
     }
 
@@ -1648,6 +2559,8 @@ export default function HourlyTimesheet({
       date,
       employee: resolveEmployee(entryMode, entry.employee),
       style: entry.style || '',
+      orderId: entry.orderId || entry.order_id || '',
+      order_id: entry.orderId || entry.order_id || '',
       order_no: entry.order_no || '',
       workingHours,
       overtimeStart,
@@ -1691,10 +2604,27 @@ export default function HourlyTimesheet({
     // by throwing a console-visible permission error on every save for a role that
     // was never going to be allowed to write there.
     if (!permissions.can(MODULE.QUALITY, ACTION.CREATE)) return;
+    // Two writes, both best-effort:
+    //   1. the legacy QC Product Check collection — every existing report reads it;
+    //   2. the Quality Management module's Inline QC collection — so the check is
+    //      counted by the dashboard's KPI cards, charts and reports immediately,
+    //      with no second entry and no manual re-keying.
     try {
       await erp.save(QC_COLLECTION, record, { module: MODULE.QUALITY });
     } catch {
       // Swallowed on purpose — see the note above. The local record stands.
+    }
+    try {
+      // THE SAME TABLE THE QUALITY SCREEN WRITES. A check taken at the end of the
+      // line belongs in `endLineQc`, exactly as the inspection dialog would file it,
+      // so a QC Product Check and a Quality Inspection are indistinguishable on the
+      // module's own screens — one schema, one set of calculations, one report.
+      const within = withinQcRecord(record);
+      const target = within.inspectionType === 'endline' ? C.END_LINE_QC : C.INLINE_QC;
+      await erp.save(target, { ...record, ...within }, { module: MODULE.QUALITY, categorize: true });
+    } catch {
+      // The legacy row above is the canonical record; this mirror only feeds the
+      // module's own screens, so a refusal must not fail the save.
     }
   }
 
@@ -1986,17 +2916,24 @@ export default function HourlyTimesheet({
    *
    * Total Line Output asks WHO RAN THE LINE, so it offers the supervisors from the
    * Line Deployment roster and nobody else — an operator is never offered there.
-   * The other modes keep the full employee list they have always had.
+   *
+   * Hourly and Daily Production offer EVERY person from Manpower Management → Line
+   * Deployment: the ID'd directory merged with the legacy name list, deduplicated,
+   * dormant people left out and the whole roster sorted A→Z. Each option carries
+   * the Employee ID and department, so typing an ID ("EMP-007") or a department in
+   * the search box finds the person as well as typing their name.
    */
   const employeeOptions = useMemo(
     () => (lineMode
       ? supervisorOptions
-      : employees.map((e) => ({ value: e, label: e }))),
-    [lineMode, supervisorOptions, employees],
+      : buildEmployeeOptions(directory, employees, entry.employee)),
+    [lineMode, supervisorOptions, directory, employees, entry.employee],
   );
 
   return (
     <div className="module">
+      {!formOnly && !hostedAsDialog && (
+      <>
       <div className="module-header">
         <h2 style={{ margin: 0 }}>⏱️ Hourly Production</h2>
       </div>
@@ -2051,9 +2988,17 @@ export default function HourlyTimesheet({
           )}
         </div>
       </div>
+      </>
+      )}
 
-      {/* ---- Entry form ---- */}
-      {showForm && isAdmin && (
+      {formOnly && notice && <div className="erp-notice erp-notice-success dp-notice">{notice}</div>}
+
+      {/* ---- Entry form ----
+          Standalone it is a card on the page; hosted by the Quality Control screen it
+          is a full-size DIALOG, with the same fields and the same colour layout. */}
+      {showForm && (hostedAsDialog || isAdmin) && (
+        <div className={hostedAsDialog ? 'hourly-dialog-backdrop' : 'hourly-form-host'}>
+          <div className={hostedAsDialog ? 'hourly-dialog' : 'hourly-form-host-inner'} role={hostedAsDialog ? 'dialog' : undefined} aria-modal={hostedAsDialog ? 'true' : undefined} aria-label={hostedAsDialog ? 'New QC Product Check' : undefined}>
         <form className="dp-entry-card hourly-form" onSubmit={submit}>
           <h3 className="dp-recent-title">
             {editingId
@@ -2061,10 +3006,17 @@ export default function HourlyTimesheet({
               : `New ${entryModeLabel(entryMode)} entry`}
           </h3>
 
+          {hostedAsDialog && (
+            <button type="button" className="hourly-dialog-close" onClick={closeForm} aria-label="Close">×</button>
+          )}
+
           {/* ---- 1. ENTRY TYPE SELECTOR ----
               The brief's four modes, as one segmented control at the top of the
               form. Picking one changes which fields are shown below — the field
-              set, the required markers and the saved record all follow from it. */}
+              set, the required markers and the saved record all follow from it.
+              Hidden in the dialog: the Quality Control screen's button always opens
+              the QC Product Check. */}
+          {!hostedAsDialog && (
           <div className="hourly-entry-modes" role="group" aria-label="Entry type">
             {ENTRY_MODES.map((m) => {
               const on = m.key === entryMode;
@@ -2084,6 +3036,7 @@ export default function HourlyTimesheet({
               );
             })}
           </div>
+          )}
 
           {/* ---- Header fields, three balanced columns per row ----
               Row 1: Date | Employee | Order No
@@ -2094,7 +3047,9 @@ export default function HourlyTimesheet({
               worked, the hourly figure, and the operation — line up together on the
               row below. A plain three-column grid, so the columns stay aligned
               rather than depending on how many fields happen to be present. */}
-          <div className="dp-detail-grid hourly-header-grid">
+          {/* In QC mode the header carries the extra Check Type dropdown beside
+              Order No, so the grid widens to four columns (see index.css). */}
+          <div className={`dp-detail-grid hourly-header-grid${qcMode ? ' qc-with-check-type' : ''}`}>
             <label className="form-field">
               <span>Date <em className="req-star">*</em></span>
               <input
@@ -2135,12 +3090,12 @@ export default function HourlyTimesheet({
                 }}
                 options={employeeOptions}
                 placeholder={lineMode
-                  ? 'Search supervisor…'
-                  : (needsEmployee ? 'Search employee…' : 'Optional — leave blank for the whole line')}
+                  ? 'Search supervisor name…'
+                  : (needsEmployee ? 'Search employee name or ID…' : 'Optional — leave blank for the whole line')}
                 emptyMessage={lineMode
-                  ? 'No supervisor found — set a Supervisor designation in Manpower Management → Line Deployment'
-                  : 'No employees yet'}
-                ariaLabel={lineMode ? 'Select the supervisor name' : 'Select the employee'}
+                  ? 'No supervisor matches — set a Supervisor designation in Manpower Management → Line Deployment'
+                  : 'No employee matches — check Manpower Management → Line Deployment'}
+                ariaLabel={lineMode ? 'Search and select the supervisor name' : 'Search and select the employee'}
                 ariaInvalid={fieldError.field === (lineMode ? 'supervisor' : 'employee')}
               />
               {(fieldError.field === 'employee' || fieldError.field === 'supervisor') && (
@@ -2151,7 +3106,7 @@ export default function HourlyTimesheet({
 
             <label className={`form-field hourly-order-no${fieldError.field === 'order_no' ? ' field-invalid' : ''}`}>
               <span>
-                Order No {lineMode || qcMode
+                Style No {lineMode || qcMode
                   // REQUIRED in Total Line Output: the line's target, buyer, style and
                   // PO qty all come from the order, so an entry without one cannot be
                   // attributed.
@@ -2163,22 +3118,81 @@ export default function HourlyTimesheet({
               </span>
               <SearchableSelect
                 ref={orderRef}
-                value={entry.order_no}
+                value={selectedOrderOption?.value || ''}
                 className={fieldError.field === 'order_no' ? 'field-invalid' : ''}
                 onChange={(v) => {
                   selectOrder(v);
                   setFieldError((prev) => (prev.field === 'order_no' ? { field: '', message: '' } : prev));
                 }}
                 options={orderOptions}
-                placeholder="Select Order No"
+                placeholder="Select style..."
                 emptyMessage="No orders yet — register one in Order Management → Order Input"
-                ariaLabel="Select the order number"
+                ariaLabel="Select the style"
                 ariaInvalid={fieldError.field === 'order_no'}
               />
               {fieldError.field === 'order_no' && (
                 <span className="field-error-tip" role="alert">{fieldError.message}</span>
               )}
             </label>
+
+            {/* ---- QC Name (QC Product Check only) ----
+                Sits directly beside Order No, so a check reads "which order, by
+                which QC". The list is the Manpower Management roster filtered to
+                the QC designation — see `qcStaffNames` — so an operator is never
+                offered as the person who signed off an inspection. */}
+            {qcMode && (
+            <label className={`form-field hourly-qc-name${fieldError.field === 'qc_name' ? ' field-invalid' : ''}`}>
+              <span>QC Name <em className="auto-note">(optional)</em></span>
+              <SearchableSelect
+                value={entry.qc_name || 'Select QC name'}
+                onChange={(v) => {
+                  // The default entry stores no name — the same as leaving it blank.
+                  setEntry((prev) => ({ ...prev, qc_name: v === 'Select QC name' ? '' : v }));
+                  setFieldError((prev) => (prev.field === 'qc_name' ? { field: '', message: '' } : prev));
+                }}
+                options={qcNameOptions}
+                // No `placeholder`: the list's first entry IS the default label, so an
+                // empty field reads exactly like the Order No and Check Type boxes — a
+                // real "Select QC name" value in the box, not a grey placeholder.
+                emptyMessage="No QC staff found — set the designation to QC in Manpower Management → Line Deployment"
+                ariaLabel="Select the QC name"
+                ariaInvalid={fieldError.field === 'qc_name'}
+              />
+            </label>
+            )}
+
+            {/* ---- Check Type (QC Product Check only, REQUIRED) ----
+                Sits directly beside Order No: a QC check states WHICH order it
+                inspected and WHERE it was taken — on the line or on the finishing
+                table. A plain select is enough here (two fixed options, no search
+                or hand-typed values), so it uses the native control the other
+                form fields use. */}
+            {qcMode && (
+            <label className={`form-field hourly-check-type${fieldError.field === 'check_type' ? ' field-invalid' : ''}`}>
+              <span>Check Type <em className="req-star">*</em></span>
+              <select
+                value={entry.check_type || ''}
+                className={fieldError.field === 'check_type' ? 'field-invalid' : ''}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setEntry((prev) => ({ ...prev, check_type: value }));
+                  setFieldError((prev) => (prev.field === 'check_type' ? { field: '', message: '' } : prev));
+                }}
+                aria-label="Select the check type"
+                aria-invalid={fieldError.field === 'check_type'}
+              >
+                {/* The blank first option is the form's opening state: nothing is
+                    chosen, so no layout is shown yet. */}
+                <option value="">Select check type</option>
+                {QC_CHECK_TYPES.map((type) => (
+                  <option key={type.value} value={type.value}>{type.label}</option>
+                ))}
+              </select>
+              {fieldError.field === 'check_type' && (
+                <span className="field-error-tip" role="alert">{fieldError.message}</span>
+              )}
+            </label>
+            )}
 
             {/* ---- Color (Total Line Output only, OPTIONAL) ----
                 A multi-select of the colours the selected order carries, so one shift
@@ -2292,6 +3306,61 @@ export default function HourlyTimesheet({
                 </span>
               </div>
             )}
+
+            {/* ---- QC Color (QC Product Check only, REQUIRED) ----
+                Sits in the EMPTY header cell BESIDE the Working Hours read-out —
+                the marked gap directly under Order No — so the colour belongs to the
+                header ("this order, in this colour") without pushing the form down.
+
+                Rendered HERE, immediately after the Working Hours cell, so the grid
+                places it in the very next cell: the header grid's fields are all
+                auto-placed, and an explicit `grid-row` on this one lost the race
+                against them, leaving the marked cell empty while the box appeared
+                further down. Source order cannot be overruled that way.
+
+                Shown ONLY once a Check Type is chosen (`qcLayout !== 'blank'`), like
+                every other part of the QC section: before that there is no check to
+                colour, and an empty picker made the section look half-built.
+
+                ONE MULTI-SELECT: several colours can be ticked in the one dropdown,
+                and the colours it holds are saved with the check. There is no
+                separate "+ Add colour" button — the dropdown's own "Type custom
+                color..." row adds a colour.
+
+                OPTIONAL: with no colour ticked the two main boxes are the entry point;
+                ticking a colour opens its quantity card and locks those boxes to the
+                automated totals. */}
+            {qcMode && qcLayout !== 'blank' && (
+              <div className={`form-field qc-color-block${fieldError.field === 'qc_colors' ? ' field-invalid' : ''}`}>
+                <span>Color <em className="auto-note">(optional — opens the color card)</em></span>
+                <SearchableSelect
+                  multiple
+                  value={entry.qc_colors}
+                  onChange={(v) => setQcColors(v)}
+                  options={qcColors}
+                  /* Only the first two colours sit in the control; the rest fold
+                     behind a "+N more" badge that opens a solid popup listing
+                     every selected colour. */
+                  maxChips={2}
+                  moreTitle="Selected colors"
+                  placeholder="Select colors..."
+                  emptyMessage="No colors on this order — type one below"
+                  ariaLabel="Select one or more colors for this check"
+                  onAddOption={addQcColor}
+                  addPlaceholder="Type custom color..."
+                  addLabel="+ Add"
+                />
+
+                {!orderSelected && (
+                  <span className="qc-locked-hint">Order colors appear once a Style No is selected.</span>
+                )}
+                {fieldError.field === 'qc_colors' && (
+                  <span className="field-error-tip" role="alert">{fieldError.message}</span>
+                )}
+              </div>
+            )}
+
+
 
             {/* ---- Hourly Target (output modes only) ---- */}
             {outputMode && !lineMode && (
@@ -2422,7 +3491,7 @@ export default function HourlyTimesheet({
             {/* ---- Total Line Output: the line the total belongs to ---- */}
           </div>
 
-          {entry.order_no && processOptions.length === 0 && (
+          {entry.order_no && !qcMode && processOptions.length === 0 && (
             <p className="hint" style={{ marginTop: 4 }}>
               No process sheet has been uploaded for this order yet — type the process by hand, or
               upload a sheet in Order Management → Process Sheet Upload to get the list.
@@ -2431,64 +3500,340 @@ export default function HourlyTimesheet({
 
           {/* ================ QC PRODUCT CHECK ================
               A QC check records INSPECTION, not production, so its fields replace
-              the whole output grid. Total Checked is DERIVED below (OK + Alter +
-              Defect) and never typed — the brief's auto-calculation. */}
+              the whole output grid. The inspector types TWO figures — Total QC Check
+              and Alter / Defect Pcs — and OK Pcs and both rates are derived from
+              them beside the boxes. */}
           {qcMode && (
             <>
+              {/* ---- No check type yet: the section is COMPLETELY CLEAN ----
+                  Title bar, figure boxes, percentages and the destination block are all
+                  hidden, so nothing is on screen until the QC picks a Check Type — a
+                  fresh area rather than an empty form with headings over it. */}
+              {qcLayout === 'blank' && (
+                <p className="qc-empty-hint">
+                  Select a Check Type above to start this QC Product Check.
+                </p>
+              )}
+
+              {qcLayout !== 'blank' && (qcLayout === 'repair' || !hasColors) && (
               <div className="hourly-grid-head">
                 <span className="hourly-grid-label">QC Product Check</span>
-                <span className="hourly-bar-actions">
-                  <span className="hourly-hours-readout">
-                    Total Checked: <strong>{qcTotals.totalChecked.toLocaleString()}</strong> pcs
-                  </span>
-                </span>
               </div>
+              )}
 
-              <div className="qc-grid">
-                <label className="form-field qc-cell qc-ok">
-                  <span>OK Body Pcs</span>
-                  <input
-                    type="number"
-                    min="0"
-                    value={entry.ok_pcs ?? ''}
-                    onChange={(e) => setEntry((prev) => ({ ...prev, ok_pcs: e.target.value }))}
-                    placeholder="0"
-                    aria-label="OK body pieces"
+              {/* ---- THE MAIN ENTRY BOXES ----
+                  The Check Type decides how many boxes the main row carries:
+
+                    Inline Check        -> TWO  (Total QC Check, Alter / Defect Pcs)
+                    End Line / Final QC -> FIVE (Total Check Quantity, Alter Pcs,
+                                          Defect / Reject Pcs, Rework / Re-check,
+                                          OK Pcs / Check Complete)
+
+                  NO COLOUR TICKED: these boxes are the entry point and are fully
+                  editable. A COLOUR IS TICKED: the colour cards become the entry
+                  point, so this duplicate aggregate row is hidden.
+
+                  The Pass Rate panel sits beside them in both layouts. The repair pass
+                  has its own three boxes instead (see below). */}
+              {qcLayout !== 'blank' && qcLayout !== 'repair' && !hasColors && (
+                <div className={`qc-grid ${qcLayout === 'line' ? 'qc-grid-two' : 'qc-grid-five'}`}>
+                  <label className="form-field qc-cell qc-total">
+                    <span>{qcLayout === 'line' ? 'Total QC Check' : 'Total Check Quantity'} <em className="req-star">*</em></span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={entry.qc_check_qty ?? ''}
+                      onChange={(e) => setQcFigure('qc_check_qty', e.target.value)}
+                      placeholder="e.g. 1200"
+                      aria-label="Total QC check pieces"
+                    />
+                  </label>
+                  {qcLayout === 'line' ? (
+                    <label className="form-field qc-cell qc-alter">
+                      <span>Alter / Defect Pcs</span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={entry.qc_alter_defect ?? ''}
+                        onChange={(e) => setQcFigure('qc_alter_defect', e.target.value)}
+                        placeholder="e.g. 24"
+                        aria-label="Alter or defect pieces"
+                      />
+                    </label>
+                  ) : (
+                    <>
+                      <label className="form-field qc-cell qc-alter">
+                        <span>Alter Pcs</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={entry.qc_alter_defect ?? ''}
+                          onChange={(e) => setQcFigure('qc_alter_defect', e.target.value)}
+                          placeholder="e.g. 15"
+                          aria-label="Alter pieces"
+                        />
+                      </label>
+                      <label className="form-field qc-cell qc-defect">
+                        <span>Defect / Reject Pcs</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={entry.defect_pcs ?? ''}
+                          onChange={(e) => setQcFigure('defect_pcs', e.target.value)}
+                          placeholder="e.g. 9"
+                          aria-label="Defect or reject pieces"
+                        />
+                      </label>
+                      <label className="form-field qc-cell qc-rework">
+                        <span>Rework / Re-check Pcs</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={entry.rework_pcs ?? ''}
+                          onChange={(e) => setQcFigure('rework_pcs', e.target.value)}
+                          placeholder="e.g. 5"
+                          aria-label="Rework or re-check pieces"
+                        />
+                      </label>
+                      <label className="form-field qc-cell qc-ok">
+                        <span>OK Pcs / Check Complete <em className="auto-note">(auto)</em></span>
+                        <input
+                          value={qcFive.okPcs.toLocaleString()}
+                          readOnly
+                          disabled
+                          placeholder="0"
+                          aria-label="OK pcs or check complete"
+                        />
+                      </label>
+                    </>
+                  )}
+                  <div className="qc-rate-cell" role="group" aria-label="QC percentages">
+                    <div className="qc-rate-row">
+                      <span className="qc-rate-label">Pass Rate</span>
+                      <strong className={`qc-rate-value ${qcFive.totalChecked <= 0 ? 'qc-metric-idle' : (qcFive.passRate >= 90 ? 'dp-good' : 'dp-bad')}`}>
+                        {qcFive.passRate}%
+                      </strong>
+                    </div>
+                    <div className="qc-rate-row">
+                      <span className="qc-rate-label">Defect / Alter Rate</span>
+                      <strong className={`qc-rate-value ${qcFive.totalChecked <= 0 ? 'qc-metric-idle' : (qcFive.alterRate > 8 ? 'dp-bad' : 'dp-good')}`}>
+                        {qcFive.alterRate}%
+                      </strong>
+                    </div>
+                    <div className="qc-rate-row qc-rate-muted">
+                      <span className="qc-rate-label">OK Pcs <em className="auto-note">(auto)</em></span>
+                      <strong className="qc-rate-value">{qcFive.okPcs.toLocaleString()}</strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ---- ONE QUANTITY CARD PER SELECTED COLOUR ----
+                  Ticking a colour in the Color dropdown opens that colour's card at
+                  once, fully editable, with the SAME boxes the main row carries: two
+                  for an Inline Check, five for End Line / Final QC. The check's own
+                  figures are the sum of every card (see `qcFive`). */}
+              {qcLayout !== 'blank' && qcLayout !== 'repair' && hasColors && (
+                <div className="qc-color-data-list">
+                  {qcColorRows.map((color) => (
+                    <ColourCard
+                      key={`color-data-${color}`}
+                      colour={color}
+                      row={qcCardRow(color)}
+                      totalLabel={qcLayout === 'line' ? 'Total QC Check' : 'Total Check Quantity'}
+                      reworkLabel="Rework / Re-check"
+                      twoBox={qcLayout === 'line'}
+                      onChange={(field, value) => setQcColorValue(color, field, value)}
+                    />
+                  ))}
+                  <ColourTotalsCard
+                    totals={{
+                      checked: qcFive.totalChecked,
+                      alter: qcFive.alterPcs,
+                      defect: qcFive.defectPcs,
+                      rework: qcFive.reworkPcs,
+                    }}
+                    totalLabel={qcLayout === 'line' ? 'Total QC Check' : 'Total Check Quantity'}
+                    reworkLabel="Rework / Re-check"
+                    twoBox={qcLayout === 'line'}
                   />
-                </label>
-                <label className="form-field qc-cell qc-alter">
-                  <span>Alter Pcs</span>
-                  <input
-                    type="number"
-                    min="0"
-                    value={entry.alter_pcs ?? ''}
-                    onChange={(e) => setEntry((prev) => ({ ...prev, alter_pcs: e.target.value }))}
-                    placeholder="0"
-                    aria-label="Alter pieces"
-                  />
-                </label>
-                <label className="form-field qc-cell qc-defect">
-                  <span>Defect / Reject Pcs</span>
-                  <input
-                    type="number"
-                    min="0"
-                    value={entry.defect_pcs ?? ''}
-                    onChange={(e) => setEntry((prev) => ({ ...prev, defect_pcs: e.target.value }))}
-                    placeholder="0"
-                    aria-label="Defect or reject pieces"
-                  />
-                </label>
-                <label className="form-field qc-cell qc-total">
-                  <span>Total Checked <em className="auto-note">(auto)</em></span>
-                  <input
-                    value={qcTotals.totalChecked.toLocaleString()}
-                    readOnly
-                    disabled
-                    placeholder="0"
-                    aria-label="Total checked pieces"
-                  />
-                </label>
-              </div>
+                </div>
+              )}
+
+              {/* ---- Body Reject / Repair Check: the rework pass ----
+                  Box 1 is FETCHED from earlier QC checks, box 2 is what this QC mended,
+                  box 3 is what is left. Only box 2 is typed; the other two are derived,
+                  so the balance can never disagree with the wrapper's own figures. */}
+              {qcLayout === 'repair' && (
+                <div className="qc-grid qc-grid-repair">
+                  <label className="form-field qc-cell qc-total">
+                    <span>Total Un-repaired Alter / Defect Pcs <em className="auto-note">(auto)</em></span>
+                    <input
+                      value={pendingRepairPcs.toLocaleString()}
+                      readOnly
+                      disabled
+                      placeholder="0"
+                      aria-label="Total un-repaired alter or defect pieces, from earlier QC checks"
+                    />
+                  </label>
+                  <label className="form-field qc-cell qc-alter">
+                    <span>Repaired / Fixed Pcs <em className="req-star">*</em></span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={entry.repaired_pcs ?? ''}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setEntry((prev) => ({ ...prev, repaired_pcs: value }));
+                        setFieldError((prev) => (prev.field === 'qc' ? { field: '', message: '' } : prev));
+                      }}
+                      placeholder="e.g. 18"
+                      aria-label="Repaired or fixed pieces"
+                    />
+                  </label>
+                  <label className="form-field qc-cell qc-total">
+                    <span>Remaining Pcs to Repair <em className="auto-note">(auto)</em></span>
+                    <input
+                      value={qcRepair.balance.toLocaleString()}
+                      readOnly
+                      disabled
+                      placeholder="0"
+                      aria-label="Remaining pieces to be repaired"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {/* ---- Repair pass: one Repaired / Fixed box per colour ----
+                  The rework pass is the one layout that still asks per colour, so
+                  each ticked colour keeps its own single box. */}
+              {qcLayout === 'repair' && qcColorRows.length > 0 && (
+                <div className="qc-color-data-list">
+                  {qcColorRows.map((color) => (
+                    <div className="qc-color-data" key={`color-data-${color}`}>
+                      <div className="qc-color-data-head">
+                        <span className="qc-color-data-name">{color}</span>
+                      </div>
+                      <div className="qc-color-data-grid">
+                        <label className="form-field qc-cell">
+                          <span>Repaired / Fixed Pcs</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={(entry.qc_color_data || {})[color]?.repaired_pcs ?? ''}
+                            onChange={(e) => setQcColorValue(color, 'repaired_pcs', e.target.value)}
+                            placeholder="e.g. 40"
+                            aria-label={`${color} repaired or fixed pieces`}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* ---- Destination routing for the OK pieces ----
+                  NOT shown for an Inline Check: that check is taken on the line, so
+                  the pieces stay on the line and there is nothing to route. The whole
+                  block — checkboxes, note and the achievement / pending cards — is
+                  left off the page for that check type.
+
+                  For End Line Check the destinations are Ready for Wash / Ready for
+                  Delivery; for Final QC Check they are Ready to Packing / Ready to
+                  Warehouse (see `qcDestinationsForCheckType`).
+
+                  Ticking a destination writes the OK quantity into THAT department's
+                  own ledger on save, so the department's screen shows the pieces
+                  without anyone re-entering them. */}
+              {qcLayout !== 'blank' && entry.check_type !== QC_CHECK_TYPE_LINE && (
+                <fieldset className="qc-destination-block">
+                  <legend className="qc-destination-legend">
+                    Send OK Pcs To <em className="auto-note">(optional — tick one or both)</em>
+                  </legend>
+                  <div className="qc-destination-options">
+                    {qcDestinations.map((dest) => {
+                      const checked = entry.qc_destinations.includes(dest.value);
+                      return (
+                        <label key={dest.value} className="qc-destination-option" title={dest.hint}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => setEntry((prev) => ({
+                              ...prev,
+                              qc_destinations: e.target.checked
+                                ? [...prev.qc_destinations.filter((d) => d !== dest.value), dest.value]
+                                : prev.qc_destinations.filter((d) => d !== dest.value),
+                            }))}
+                          />
+                          <span>{dest.label}</span>
+                        </label>
+                      );
+                    })}
+                    {/* The auto quantity box — the OK pieces this check produced. */}
+                    {activeDestinations.length > 0 && (
+                      <label className="qc-destination-qty">
+                        <span>OK Pcs to Send <em className="auto-note">(auto)</em></span>
+                        <input
+                          value={destinationQty.toLocaleString()}
+                          readOnly
+                          disabled
+                          placeholder="0"
+                          aria-label="OK pieces to send to the selected destinations, filled automatically"
+                        />
+                      </label>
+                    )}
+                  </div>
+                  {activeDestinations.length > 0 && (
+                    <p className="qc-destination-note">
+                      On save, {destinationQty.toLocaleString()} pcs will be added to:{' '}
+                      {qcDestinations.filter((d) => activeDestinations.includes(d.value))
+                        .map((d) => d.label).join(', ')}.
+                    </p>
+                  )}
+                  {/* WHY A BOX IS TICKED: when the current selection is still the one
+                      the order implies, say so — otherwise the user would not know a
+                      box was pre-selected rather than ticked by them. The sentence
+                      explicitly says it can be changed. Hidden as soon as the user
+                      picks something else, because then it would describe a state the
+                      form is no longer in. */}
+                  {autoDestinationLabel && autoStillInEffect && (
+                    <p className="qc-destination-auto">
+                      {autoDestinationLabel} — this order is marked {autoWashType} in Order
+                      Management, so it was selected automatically. You can change or clear
+                      it before saving.
+                    </p>
+                  )}
+
+                  {/* The order's own running totals, under the box — what has been
+                      routed so far and what is still outstanding. */}
+                  {activeDestinations.length > 0 && (
+                    <div className="qc-destination-stats">
+                      <div className="qc-destination-stat">
+                        <span className="qc-destination-stat-label">
+                          {destinationSummary.label} - this order up to {todayKey()}
+                        </span>
+                        <strong className="qc-destination-stat-value dp-good">
+                          {destinationSummary.achievement.toLocaleString()} pcs
+                        </strong>
+                        <em className="qc-destination-stat-sub">
+                          {destinationSummary.routed.toLocaleString()} routed earlier +{' '}
+                          {destinationQty.toLocaleString()} this check
+                        </em>
+                      </div>
+                      <div className="qc-destination-stat">
+                        <span className="qc-destination-stat-label">Still pending for {destinationSummary.label}</span>
+                        <strong className={`qc-destination-stat-value${destinationSummary.pending > 0 ? ' dp-bad' : ''}`}>
+                          {destinationSummary.pending.toLocaleString()} pcs
+                        </strong>
+                        <em className="qc-destination-stat-sub">
+                          Order qty {destinationSummary.orderQty.toLocaleString()} - achievement{' '}
+                          {destinationSummary.achievement.toLocaleString()}
+                        </em>
+                      </div>
+                    </div>
+                  )}
+                </fieldset>
+              )}
 
               {/* ---- QC multi-selects ----
                   Process and Color are both order-dependent for their ORDER values —
@@ -2501,7 +3846,13 @@ export default function HourlyTimesheet({
 
                   All three are OPTIONAL. A check with no process, colour or defect
                   reason is still a valid record of pieces inspected — only the order
-                  and at least one figure are required. */}
+                  and at least one figure are required.
+
+                  HIDDEN until a Check Type is chosen: with the figures and the
+                  destination block already gone in the blank state, leaving these three
+                  dropdowns on screen kept the section looking like a half-built form.
+                  They appear together with the layout they belong to. */}
+              {qcLayout !== 'blank' && (
               <div className="qc-multi-grid">
                 <div className="form-field qc-multi-cell">
                   <span>Process <em className="auto-note">(optional)</em></span>
@@ -2518,37 +3869,25 @@ export default function HourlyTimesheet({
                     onAddOption={addQcProcess}
                     addPlaceholder="Type custom process..."
                     addLabel="+ Add"
+                    // Two chips fit the box; the rest fold behind "+N more", which
+                    // opens a scrollable list of every selected process.
+                    maxChips={2}
+                    moreLabel={(count) => `+${count} more`}
+                    moreTitle="Selected processes"
                   />
                   {!orderSelected && (
-                    <span className="qc-locked-hint">Order processes appear once an Order No is selected.</span>
+                    <span className="qc-locked-hint">Order processes appear once a Style No is selected.</span>
                   )}
                 </div>
 
-                <div className="form-field qc-multi-cell">
-                  <span>Color <em className="auto-note">(optional)</em></span>
-                  <SearchableSelect
-                    multiple
-                    // NEVER disabled: with no order selected the list carries no order
-                    // colours, but the custom "Type custom color..." + "+ Add" row must
-                    // still let a colour be typed and added (see `qcColors`).
-                    value={entry.qc_colors}
-                    onChange={(v) => setEntry((prev) => ({ ...prev, qc_colors: v }))}
-                    options={qcColors}
-                    placeholder="Select color..."
-                    emptyMessage="No colors assigned to this order — type one below"
-                    ariaLabel="Select one or more colors for this check"
-                    onAddOption={addQcColor}
-                    // The SAME pattern as the Process dropdown beside it: a box and a
-                    // "+ Add" button pinned to the foot of the open menu, so a colour
-                    // the order does not carry is created without leaving the form.
-                    addPlaceholder="Type custom color..."
-                    addLabel="+ Add"
-                  />
-                  {!orderSelected && (
-                    <span className="qc-locked-hint">Order colors appear once an Order No is selected.</span>
-                  )}
-                </div>
-
+                {/*
+                  * COLOR IS NOT HERE ANY MORE.
+                  *
+                  * It sits in the header, beside the Working Hours read-out under
+                  * Order No — a check is "this order, in this colour". See the QC
+                  * colour block above. Leaving a second colour control down here
+                  * would have been two controls for one fact.
+                  */}
                 <div className="form-field qc-multi-cell">
                   <span>Defect Type <em className="auto-note">(optional)</em></span>
                   <SearchableSelect
@@ -2562,42 +3901,138 @@ export default function HourlyTimesheet({
                     onAddOption={addQcDefectType}
                     addPlaceholder="Type custom defect type..."
                     addLabel="+ Add"
+                    maxChips={2}
+                    moreLabel={(count) => `+${count} more`}
+                    moreTitle="Selected defect types"
                   />
                 </div>
               </div>
+              )}
 
               {fieldError.field === 'qc' && (
                 <span className="field-error-tip" role="alert">{fieldError.message}</span>
               )}
 
-              {/* The QC read-out: the brief's Total Checked plus the pass / alter /
-                  defect split, so the supervisor sees the classification as they type. */}
-              <div className="hourly-achievement qc-summary">
-                <div className="hourly-ach-cell">
-                  <span className="hourly-ach-label">OK</span>
-                  <strong className="dp-good">{qcTotals.okPcs.toLocaleString()}</strong>
+
+
+              {/* ---- Defects Found, proof photos and comments ----
+                  The detailed log behind the counts above: one row per fault (type,
+                  pieces, note), the inspection proof images, and the supervisor's
+                  remarks. All three are optional — a check with no fault recorded is
+                  still a complete record of inspection. */}
+              <section className="qc-defect-block" aria-label="Defects found">
+                <div className="qc-defect-head">
+                  <span className="qc-defect-title">Defects Found</span>
+                  <span className="qc-defect-sub">
+                    {qcDefectRows.length === 0
+                      ? 'No defect rows yet'
+                      : `${qcDefectRows.length} row${qcDefectRows.length === 1 ? '' : 's'} · ${qcDefectPieces.toLocaleString()} pcs`}
+                  </span>
                 </div>
-                <div className="hourly-ach-cell">
-                  <span className="hourly-ach-label">Alter</span>
-                  <strong>{qcTotals.alterPcs.toLocaleString()}</strong>
+
+                {/* THE SHARED DEFECT LIST — the same four columns (Defect Type /
+                    Category / Severity / Qty) and the same controls the Quality
+                    Inspection form renders, so a fault is classified identically
+                    whichever screen recorded it. */}
+                <DefectList
+                  rows={qcDefectRows}
+                  // `qcDefectTypes` is the dropdown's `{ value, label, hint }` list; the
+                  // shared row renders a plain <select>, so it is given the names.
+                  defectTypes={qcDefectTypes.map((t) => (typeof t === 'string' ? t : t.value))}
+                  onChange={(index, patch) => {
+                    if (patch.__remove) removeQcDefectRow(index);
+                    else setQcDefectRow(index, patch);
+                  }}
+                  onAdd={addQcDefectRow}
+                  emptyText="No defect rows yet"
+                />
+
+                {/* ---- Defect Photo ----
+                    Uploaded to Firebase Storage, not embedded in the record: each
+                    image is resized on the client, and the check stores the download
+                    URL it comes back with. */}
+                <div className="qc-photo-block" data-qa="qc-photo-block">
+                  <div className="qc-photo-head">
+                    <span className="qc-defect-title">Defect Photo</span>
+                    <span className="qc-defect-sub">Up to 3 images · resized automatically</span>
+                  </div>
+                  <div className="qc-photo-actions">
+                    <button
+                      type="button"
+                      className="btn btn-mini btn-outline"
+                      onClick={() => qcPhotoRef.current?.click()}
+                      disabled={qcUploading || qcStorageReady?.ok === false}
+                    >
+                      {qcUploading ? '⏳ Uploading…' : '📷 Attach photo'}
+                    </button>
+                    <input
+                      ref={qcPhotoRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      hidden
+                      disabled={qcUploading || qcStorageReady?.ok === false}
+                      onChange={onQcPhotoPicked}
+                      aria-label="Attach defect photos"
+                    />
+                  </div>
+                  {qcStorageReady?.ok === false && fieldError.field !== 'qc_photos' && (
+                    <span className="qc-photo-note" role="status">📷 {qcStorageReady.reason}</span>
+                  )}
+                  {qcUploading && (
+                    <ul className="qc-photo-upload-list" aria-label="Photo upload progress" aria-live="polite">
+                      {qcUploads.map((row) => (
+                        <li key={`qc-up-${row.name}`} className={`qc-photo-upload qc-photo-upload-${row.status}`}>
+                          <span className="qc-photo-upload-name" title={row.name}>{row.name}</span>
+                          <span className="qc-photo-upload-bar" aria-hidden="true">
+                            <span style={{ width: `${Math.max(4, row.percent)}%` }} />
+                          </span>
+                          <span className="qc-photo-upload-pct">
+                            {row.status === 'error' ? 'Failed' : row.status === 'done' ? 'Done' : `${row.percent}%`}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {fieldError.field === 'qc_photos' && (
+                    <span className="field-error-tip" role="alert">{fieldError.message}</span>
+                  )}
+                  {qcPhotos.length > 0 && (
+                    <div className="qc-photo-strip">
+                      {qcPhotos.map((photo, index) => (
+                        <div className="qc-photo" key={`${photo.path || photo.name}-${index}`}>
+                          <a href={photoFullSrc(photo) || undefined} target="_blank" rel="noreferrer" title={photo.name}>
+                            <img src={photoSrc(photo)} alt={photo.name} loading="lazy" />
+                          </a>
+                          <button
+                            type="button"
+                            className="qc-photo-remove"
+                            onClick={() => setEntry((prev) => ({
+                              ...prev,
+                              qc_photos: (Array.isArray(prev.qc_photos) ? prev.qc_photos : []).filter((_, i) => i !== index),
+                            }))}
+                            aria-label={`Remove ${photo.name}`}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div className="hourly-ach-cell">
-                  <span className="hourly-ach-label">Defect / Reject</span>
-                  <strong className="dp-bad">{qcTotals.defectPcs.toLocaleString()}</strong>
-                </div>
-                <div className="hourly-ach-cell">
-                  <span className="hourly-ach-label">Total Checked</span>
-                  <strong>{qcTotals.totalChecked.toLocaleString()}</strong>
-                </div>
-                <div className="hourly-ach-cell">
-                  <span className="hourly-ach-label">Pass Rate</span>
-                  <strong>{qcTotals.passRate}%</strong>
-                </div>
-                <div className="hourly-ach-cell">
-                  <span className="hourly-ach-label">Defect Rate</span>
-                  <strong className={qcTotals.defectRate > 8 ? 'dp-bad' : 'dp-good'}>{qcTotals.defectRate}%</strong>
-                </div>
-              </div>
+
+                {/* ---- Comments / Remarks ---- */}
+                <label className="form-field qc-comments-field">
+                  <span>Comments / Remarks <em className="auto-note">(optional)</em></span>
+                  <textarea
+                    rows={3}
+                    value={entry.qc_remarks ?? ''}
+                    onChange={(e) => setEntry((prev) => ({ ...prev, qc_remarks: e.target.value }))}
+                    placeholder="Notes for the supervisor, the next shift, or the corrective action taken…"
+                    aria-label="Comments or remarks for this check"
+                  />
+                </label>
+              </section>
             </>
           )}
 
@@ -2836,7 +4271,16 @@ export default function HourlyTimesheet({
           <div className="hourly-form-foot">
             <span className="hourly-running-total">
               {qcMode ? (
-                <>Total checked: <strong>{qcTotals.totalChecked.toLocaleString()}</strong> pcs</>
+                // The figure the layout on screen actually collected: the five-box
+                // layout's quantity, the two-box layout's total, or the repair pass's
+                // mended pieces. `qcTotals` reads the OK / Alter / Defect triple, which
+                // these layouts no longer type, so it would always read 0 here.
+                <>
+                  Total checked:{' '}
+                  <strong>{(qcLayout === 'repair'
+                    ? qcRepair.repaired
+                    : qcFive.totalChecked).toLocaleString()}</strong> pcs
+                </>
               ) : lineMode ? (
                 <>Achievement: <strong>{(Number(entry.achievement) || 0).toLocaleString()}</strong> pcs</>
               ) : (
@@ -2848,20 +4292,28 @@ export default function HourlyTimesheet({
               )}
             </span>
             <div className="form-actions">
-              <button type="submit" className="btn btn-primary">
-                {editingId
-                  ? 'Save Changes'
-                  : (lineMode ? 'Save Total Line Output Entry' : `Save ${entryModeLabel(entryMode)} Entry`)}
+              <button type="submit" className="btn btn-primary" disabled={qcUploading}>
+                {qcUploading
+                  ? 'Uploading photos…'
+                  : (editingId
+                    ? 'Save Changes'
+                    : (lineMode ? 'Save Total Line Output Entry' : `Save ${entryModeLabel(entryMode)} Entry`))}
               </button>
-              <button type="button" className="btn btn-outline" onClick={() => { reset(); setShowForm(false); }}>
+              <button type="button" className="btn btn-outline" onClick={closeForm}>
                 Cancel
               </button>
             </div>
           </div>
         </form>
+          </div>
+        </div>
       )}
 
-      {/* ---- Daily totals per employee ---- */}
+      {/* ---- Daily totals per employee ----
+          Hidden when the form is hosted as a dialog: the Quality Control screen owns
+          that page, so the hourly sheet's own tables have no place behind it. */}
+      {!formOnly && !hostedAsDialog && (
+      <>
       <section className="hourly-totals">
         <h3 className="dp-recent-title">
           Daily totals — {viewDate}
@@ -3042,6 +4494,8 @@ export default function HourlyTimesheet({
           </table>
         </div>
       </section>
+      </>
+      )}
 
       {/* ---- The delete confirmation ----
           Every delete goes through this Yes/No dialog: the row is only removed when
@@ -3059,4 +4513,95 @@ export default function HourlyTimesheet({
       />
     </div>
   );
+}
+
+/**
+ * A legacy QC Product Check, in the Quality Management module's Inline QC shape.
+ *
+ * The unified form records OK / Alter / Defect pieces; the module's inline
+ * inspection records the SAME check with the fields its screens group and filter
+ * by (buyer, style, PO, line, operation, inspector) and the piece counts it
+ * derives its two different rates from:
+ *
+ *   defectQty         defective PIECES   -> Defect Rate
+ *   defectOccurrences every defect found -> DHU
+ *
+ * A check with no defect type is still a real check, so it is mirrored with an
+ * empty defect list rather than being dropped.
+ */
+function withinQcRecord(record = {}) {
+  const checked = Number(record.total_checked ?? 0) || Number(record.checked || 0);
+  const alter = Number(record.alter_pcs ?? 0) || 0;
+  const defect = Number(record.defect_pcs ?? 0) || 0;
+  // The unified fault buckets. A legacy QC Product Check stored the alter count
+  // inside `defect_qty` (the "defect or reject" box), so when no separate alter
+  // figure was written the stored defect total already includes it.
+  const reject = defect > alter && !Number(record.alter_pcs) ? Math.max(0, defect - alter) : defect;
+  const rework = Number(record.rework_pcs ?? 0) || 0;
+  const types = String(record.defect_type || '').split(',').map((v) => v.trim()).filter(Boolean);
+  // OK Pcs / Check Complete — the SAME formula as the shared colour card:
+  //   OK = Total Checked - (Alter + Defect / Reject + Rework)
+  const passed = Math.max(0, checked - alter - reject - rework);
+  // The INSPECTION POINT the check was taken at, so a QC Product Check lands in the
+  // same table an inspection on the Quality screen would have used.
+  const checkType = String(record.check_type || '');
+  const inspectionType = checkType === 'End Line Check' || checkType === 'Final QC Check' ? 'endline' : 'inline';
+  return {
+    inspectionType,
+    buyer: record.buyer || '',
+    orderId: record.orderId || record.order_id || '',
+    order_id: record.orderId || record.order_id || '',
+    style: record.style || '',
+    styleNo: record.style || record.styleNo || '',
+    poNo: record.order_no || record.poNo || '',
+    line: record.line_no || record.line || '',
+    lineId: record.lineId || '',
+    poId: record.poId || '',
+    styleId: record.styleId || '',
+    department: record.department || 'Sewing',
+    operation: record.process || record.operation || '',
+    inspector: record.supervisor || record.qc_name || record.inspector || '',
+    shift: record.shift || '',
+    checkedQty: checked,
+    defectQty: reject,
+    // The detailed defect log is the count's source of truth; its own total is what
+    // DHU measures, so a check that logs its faults reports a real occurrence count.
+    defectOccurrences: Array.isArray(record.defects) && record.defects.length > 0
+      ? record.defects.reduce((sum, row) => sum + (Number(row.qty) || 0), 0)
+      : reject + alter,
+    reworkQty: rework,
+    rejectQty: 0,
+    passedQty: passed,
+    passed,
+    // The unified colour-wise figures. The Quality screen writes `colorQty`; a QC
+    // Product Check writes `color_data`. Both are normalised to the SAME four keys.
+    colorQty: (Array.isArray(record.color_data) ? record.color_data : []).map((row) => ({
+      name: row.color || row.name || '',
+      checked: Number(row.checked ?? row.check_qty ?? row.total_checked) || 0,
+      alter: Number(row.alter ?? row.alter_pcs) || 0,
+      defect: Number(row.defect ?? row.defect_pcs) || 0,
+      rework: Number(row.rework ?? row.rework_pcs) || 0,
+    })).filter((row) => row.name),
+    // The detailed defect log when the check carries one; otherwise one row per
+    // named defect type, so the module's DHU still has something to count.
+    defects: (Array.isArray(record.defects) && record.defects.length > 0
+      ? record.defects.map((row) => ({
+        name: row.name || '',
+        qty: Number(row.qty) || 0,
+        severity: row.severity || 'Major',
+        category: row.category || '',
+      }))
+      : types.map((name) => ({
+        name,
+        qty: types.length === 1 ? reject : Math.max(1, Math.round(reject / types.length)),
+        severity: 'Major',
+        category: '',
+      }))).filter((d) => d.name || d.qty > 0),
+    // The inspection proof and the supervisor's notes travel with the mirror, so the
+    // Quality Control screen shows the same photos and comments the floor attached.
+    photos: Array.isArray(record.photos) ? record.photos : [],
+    status: 'Pending',
+    remarks: record.remarks || '',
+    sourceCheck: 'QC Product Check',
+  };
 }

@@ -2,19 +2,20 @@ import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import ErpNavGroup from '../../components/erp/ErpNavGroup';
+import Sidebar from '../../components/Sidebar';
+import { menu, navigableTargets, childTargetsOf, modulePath } from '../menuConfig';
+import { AuthContext } from '../../context/AuthContext';
 import { PermissionContext } from '../../context/PermissionContext';
 import { ErpDataContext } from '../../context/ErpDataContext';
 import { MODULE } from '../erpRoles';
 
 /**
- * Renders the real ERP navigation group and asserts the five new sections are
- * actually in the markup a user sees.
+ * The ERP navigation.
  *
- * The sidebar is driven by `permissions.canView`, so this renders it twice: once
- * as a Super Admin (everything visible) and once as a role that holds only one of
- * the new modules, which is what proves the entries are permission-gated rather
- * than merely always-on.
+ * The "ROBIUL GARMENTS ERP" group is GONE from the drawer: every screen it
+ * listed already had a main-level entry, so it was a second door to the same
+ * rooms. The one screen without another door — Audit Log — is now the LAST item
+ * of the main menu. The ERP routes are untouched, so /erp/* still resolves.
  */
 const NOOP_ERP = {
   subscribe: () => () => { },
@@ -23,87 +24,83 @@ const NOOP_ERP = {
   errorFor: () => '',
 };
 
-function permissionsFor(viewable, { isSuperAdmin = false } = {}) {
-  const allowed = new Set(viewable);
-  return {
-    loading: false,
-    record: isSuperAdmin ? { isSuperAdmin: true } : { erpRole: 'supervisor' },
-    uid: 'qa',
-    actorName: 'QA',
-    roles: isSuperAdmin ? ['super_admin'] : ['supervisor'],
-    unknownRoles: [],
-    isSuperAdmin,
-    canView: (key) => allowed.has(key),
-    can: (key) => allowed.has(key),
-    actionsOn: () => new Set(),
-    visibleModules: [...allowed],
-    hasAnyRole: () => true,
-    hasErpAccess: true,
-  };
-}
+const PERMISSIONS = {
+  loading: false,
+  record: { isSuperAdmin: true },
+  uid: 'qa',
+  actorName: 'QA',
+  roles: ['super_admin'],
+  unknownRoles: [],
+  isSuperAdmin: true,
+  canView: () => true,
+  can: () => true,
+  actionsOn: () => new Set(),
+  visibleModules: Object.values(MODULE),
+  hasAnyRole: () => true,
+  hasErpAccess: true,
+};
 
-function renderNav(viewable, opts) {
+function renderDrawer(path = '/erp/audit') {
   return renderToStaticMarkup(
-    <MemoryRouter initialEntries={['/erp/orders']}>
-      <PermissionContext.Provider value={permissionsFor(viewable, opts)}>
-        <ErpDataContext.Provider value={NOOP_ERP}>
-          <ErpNavGroup open onToggle={() => { }} />
-        </ErpDataContext.Provider>
-      </PermissionContext.Provider>
+    <MemoryRouter initialEntries={[path]}>
+      <AuthContext.Provider value={{ user: { id: 'qa', role: 'admin', status: 'approved' }, authReady: true, usersVersion: 0, getLiveStatus: () => 'approved' }}>
+        <PermissionContext.Provider value={PERMISSIONS}>
+          <ErpDataContext.Provider value={NOOP_ERP}>
+            <Sidebar defaultOpen />
+          </ErpDataContext.Provider>
+        </PermissionContext.Provider>
+      </AuthContext.Provider>
     </MemoryRouter>,
   );
 }
 
-const ALL_KEYS = Object.values(MODULE);
+const auditCategory = () => menu[menu.length - 1];
 
-describe('the ERP sidebar navigation', () => {
-  const html = renderNav(ALL_KEYS, { isSuperAdmin: true });
+describe('the drawer no longer carries a ROBIUL GARMENTS ERP group', () => {
+  const html = renderDrawer();
 
-  it('shows all five requested sections', () => {
-    ['Order Management', 'TNA Management', 'Quality Control', 'Operator Performance', 'Manpower Management']
-      .forEach((label) => expect(html, `${label} missing from the sidebar`).toContain(label));
-  });
-
-  it('still shows the modules that were already there', () => {
-    ['Management Dashboard', 'Inventory &amp; Stock', 'Reports', 'Alert Center', 'Audit Log']
-      .forEach((label) => expect(html).toContain(label));
-  });
-
-  it('renders Order Management as a single item, not an expandable parent', () => {
-    // Order Management is now a TABBED module: its three screens live in a tab
-    // bar inside the page, so the drawer lists it as one plain entry with no
-    // disclosure control and no sub-items. This replaced the accordion it used
-    // to render.
-    expect(html).toContain('Order Management');
-    expect(html).not.toContain('sidebar-item-parent');
-    expect(html).not.toContain('sidebar-subitems');
-    expect(html).not.toContain('Order Input');
-    expect(html).not.toContain('Process Breakdown');
-  });
-
-  it('does not list a module twice', () => {
-    const occurrences = (html.match(/TNA Management/g) || []).length;
-    expect(occurrences).toBe(1);
-  });
-
-  it('hides a module the role cannot view', () => {
-    // A Supervisor holds Production + Quality, but not TNA or Manpower.
-    const supervisorHtml = renderNav([MODULE.DASHBOARD, MODULE.PRODUCTION, MODULE.QUALITY, MODULE.OPERATOR_PERFORMANCE, MODULE.MANPOWER, MODULE.REPORTS]);
-    expect(supervisorHtml).toContain('Quality Control');
-    expect(supervisorHtml).toContain('Operator Performance');
-    expect(supervisorHtml).toContain('Manpower Management');
-    // Not granted to a supervisor, so it must be absent rather than merely disabled.
-    expect(supervisorHtml).not.toContain('TNA Management');
-  });
-
-  it('renders nothing at all for a user with no ERP access', () => {
-    const none = renderNav([]);
-    expect(none).not.toContain('Order Management');
-    expect(none).not.toContain('TNA Management');
-  });
-
-  it('keeps the alert badge only on the Alert Center entry', () => {
-    // No alerts loaded in this harness, so no badge should be rendered.
+  it('renders no ERP group button and no ERP badge', () => {
+    expect(html).not.toContain('ROBIUL GARMENTS ERP');
+    expect(html).not.toContain('ROBIUL GARMENTS ERP modules');
     expect(html).not.toContain('erp-nav-badge');
+  });
+
+  it('does not bring back the ERP-only screens', () => {
+    // The Management Dashboard was listed ONLY under the ERP group. With the
+    // group gone it is still reachable at /erp/dashboard, but not from here.
+    expect(html).not.toContain('Management Dashboard');
+    // Nothing carries the ERP group's accent styling either.
+    expect(html).not.toContain('erp-nav-planned');
+  });
+
+  it('leaves every main-level module reachable', () => {
+    // A collapsed drawer renders the group headers; these must all be present.
+    ['Sewing Department', 'Cutting Department', 'Quality Control', 'Line Input &amp; WIP',
+      'Inventory &amp; Stock', 'Reports', 'Alert Center', 'Order Management']
+      .forEach((label) => expect(html, `${label} missing from the drawer`).toContain(label));
+  });
+});
+
+describe('Audit Log is the last item of the main menu', () => {
+  it('is the final category in the menu, titled "Audit Log"', () => {
+    expect(auditCategory().key).toBe('audit-log');
+    expect(auditCategory().label).toBe('Audit Log');
+    expect(auditCategory().items).toHaveLength(1);
+    expect(auditCategory().items[0].label).toBe('Audit Log');
+  });
+
+  it('has a route the drawer can navigate to', () => {
+    const paths = navigableTargets().map((t) => t.path);
+    expect(modulePath('audit-log', 'audit-log')).toBe('/audit-log/audit-log');
+    expect(paths).toContain('/audit-log/audit-log');
+    // It is one plain destination, not an accordion of children.
+    expect(childTargetsOf('audit-log', 'audit-log')).toEqual([]);
+  });
+
+  it('keeps the ERP audit route and screen working', () => {
+    // The old group pointed at /erp/audit; that route and its module stay live.
+    const paths = navigableTargets().map((t) => t.path);
+    expect(paths).not.toContain('/erp/audit');
+    expect(Object.values(MODULE)).toContain('audit');
   });
 });

@@ -10,7 +10,8 @@ import { fileURLToPath, URL } from 'node:url';
 const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 
 // A Node core module that a browser bundle must not reach for.
-const NODE_CORE = /^(stream|fs|path|os|util|events|crypto|zlib|buffer|http|https|net|tls|url|assert|child_process)(\/.*)?$/;
+const NODE_CORE = /^(?:node:)?(stream|fs|path|os|util|events|crypto|zlib|buffer|http|https|net|tls|url|assert|child_process)(\/.*)?$/;
+const NODE_CORE_SHIM = 'export default {}; export const Readable = undefined; export const Writable = undefined; export const Duplex = undefined; export const Transform = undefined; export const PassThrough = undefined;';
 
 /**
  * Replaces Node's `stream` (and its friends) with a harmless empty module in the BROWSER build.
@@ -44,9 +45,25 @@ function ignoreNodeCoreModules() {
     load(id) {
       if (id === '\0node-core-shim') {
         // An empty ES module: any named import resolves to `undefined` instead of throwing.
-        return 'export default {}; export const Readable = undefined; export const Writable = undefined; export const Duplex = undefined; export const Transform = undefined; export const PassThrough = undefined;';
+        return NODE_CORE_SHIM;
       }
       return null;
+    },
+  };
+}
+
+function ignoreNodeCoreModulesInOptimizer() {
+  return {
+    name: 'ignore-node-core-in-optimizer',
+    setup(build) {
+      build.onResolve({ filter: NODE_CORE }, (args) => ({
+        path: args.path,
+        namespace: 'node-core-shim',
+      }));
+      build.onLoad({ filter: /.*/, namespace: 'node-core-shim' }, () => ({
+        contents: NODE_CORE_SHIM,
+        loader: 'js',
+      }));
     },
   };
 }
@@ -55,9 +72,12 @@ export default defineConfig({
   root: projectRoot,
   plugins: [ignoreNodeCoreModules(), react()],
   optimizeDeps: {
-    // Pre-build `xlsx-js-style` (and the plain `xlsx` used by a few screens) so the dev
-    // server resolves `stream` through the shim above instead of externalizing it.
+    // Pre-build SheetJS in the dev server and replace its Node-only helpers during
+    // dependency optimization, as the Rollup shim above does for production builds.
     include: ['xlsx', 'xlsx-js-style'],
+    esbuildOptions: {
+      plugins: [ignoreNodeCoreModulesInOptimizer()],
+    },
   },
   server: {
     // 5174 is the port the app is developed on. 5173 is left free because a
@@ -78,9 +98,33 @@ export default defineConfig({
       // Duplicate copies of the sources live in ./backup_before_flatten (and the
       // former ./garments-full-app); they are not part of the build and only cause noise.
       ignored: ['**/backup_before_flatten/**', '**/garments-full-app/**', '**/qa-app/**', '**/.vite-cache/**'],
+      // MEMORY / STABILITY: a folder the watcher cannot read must not throw. On a
+      // long-hot-reload session an unreadable file (OneDrive lock, a half-deleted
+      // temp file) was enough to take the watcher down.
+      ignorePermissionErrors: true,
     },
   },
   // The production bundle gets the same shim: a Rollup external would leave a bare
   // `import 'stream'` in the output, which is a network 404 at runtime.
   preview: { port: 5174, strictPort: true },
+  test: {
+    // The duplicate source trees under ./backup_before_flatten are not part of the
+    // app: they are an incomplete copy (their `src/firebase.js` is missing, so any
+    // suite importing it fails to load and reports "0 test"). Vitest scans every
+    // folder by default, so without this exclusion `npm test` reports ~62 failed
+    // FILES that belong to dead copies rather than to the code being shipped.
+    // The dev server already ignores the same paths (see `server.watch.ignored`).
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      // Duplicate / scratch source trees left by earlier work. None of them is part of
+      // the app: they are incomplete copies whose own imports are missing, so each
+      // reports "0 test" or a load failure that says nothing about the live code.
+      '**/backup_before_flatten/**',
+      '**/.backup-src-current/**',
+      '**/garments-full-app/**',
+      '**/qa-app/**',
+      '**/.qa-sync/**',
+    ],
+  },
 });

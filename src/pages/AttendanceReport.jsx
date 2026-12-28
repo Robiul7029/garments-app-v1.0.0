@@ -1,7 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRole } from '../context/RoleContext';
 import { subscribeToAttendance, subscribeToWorkers } from '../utils/attendance';
-import { buildDateRangeReport, downloadDateRangeAttendanceReport } from '../utils/attendanceExport';
+import {
+  buildDateRangeReport,
+  downloadDateRangeAttendanceReport,
+  recordOvertimeHours,
+} from '../utils/attendanceExport';
+import { runPrintJob } from '../utils/printPageSize';
+
+/**
+ * The two sheets the register can print on. The choice is a live setting: the preview below
+ * re-renders at the chosen sheet's real proportions before anything is printed, so the user
+ * sees the finished page — not a guess — and can switch back without opening the dialog.
+ *
+ * Landscape is the default: the register carries up to 31 day columns plus the worker
+ * details, which only fit a sheet turned sideways.
+ */
+const REGISTER_LAYOUTS = {
+  portrait: { label: 'Portrait', orientation: 'portrait', page: 'A4 portrait', width: 210, height: 297, bodyClass: 'print-portrait' },
+  landscape: { label: 'Landscape', orientation: 'landscape', page: 'A3 landscape', width: 420, height: 297, bodyClass: 'print-landscape' },
+};
+const MILLIMETRES_TO_PIXELS = 96 / 25.4;
 
 const COMPANY_NAME = 'ART BOUTIQUE SRL';
 const DEPARTMENTS = ['Cutting', 'Sewing', 'Finishing', 'Washing', 'Delivery', 'Iron', 'Other'];
@@ -85,6 +104,22 @@ export default function AttendanceReport() {
   // The Worker Summary's own month picker. Defaults to the running month and drives BOTH the
   // summary preview and the printable register below it, so the two can never disagree.
   const [summaryMonth, setSummaryMonth] = useState(currentMonthKey);
+  // Portrait / Landscape, chosen in the preview. It drives the on-screen sheet AND the page
+  // size of the print job, so the two cannot disagree.
+  const [layout, setLayout] = useState('landscape');
+  const activeLayout = REGISTER_LAYOUTS[layout] || REGISTER_LAYOUTS.landscape;
+
+  // NO `@page` IS INJECTED HERE. The page size belongs to the user's choice in the print
+  // dialog; forcing one from the screen made Chrome lay the same sheet out on two papers and
+  // print a blank second page (reproduced in the real dialog: "Layout: Portrait" selected,
+  // A3 landscape imposed). The body class is still set, because it is what the screen preview
+  // and the print stylesheet read to choose the grid's own width — it does not size the paper.
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    document.body.classList.remove('print-landscape', 'print-portrait');
+    document.body.classList.add(activeLayout.bodyClass);
+    return () => document.body.classList.remove('print-landscape', 'print-portrait');
+  }, [activeLayout.bodyClass]);
 
   // Live: a report opened on the manager's machine updates as the floor clocks people in,
   // without a reload. Both listeners detach on unmount.
@@ -177,7 +212,7 @@ export default function AttendanceReport() {
           late: workerRecords.filter((record) => record.status === 'Late').length,
           leave: workerRecords.filter((record) => record.status === 'Leave').length,
           absent: workerRecords.filter((record) => record.status === 'Absent').length,
-          overtime: workerRecords.reduce((total, record) => total + Number(record.overtimeHours || 0), 0),
+          overtime: workerRecords.reduce((total, record) => total + recordOvertimeHours(record), 0),
         };
       })
       .filter((row) => {
@@ -217,6 +252,21 @@ export default function AttendanceReport() {
   // Built from the summary month, so the record count under the preview matches the register.
   const preview = buildDateRangeReport(workers, records, summaryBounds.start, summaryBounds.end);
   const registerPeriod = `${MONTH_NAMES[registerMonthIndex] || ''} ${registerYear}`.trim();
+  // The sheet is shown at its REAL page size — an A3 landscape register is 420mm wide on
+  // screen, an A4 portrait one 210mm — so the preview is the printed page, not a narrowed
+  // copy of it. The frame scrolls horizontally when the window is narrower than the paper
+  // (a report is read on screen to check the layout, not to squint at it).
+  //
+  // On paper the size comes from the `is-landscape` / `is-portrait` class instead; these
+  // inline pixels are screen-only (see the print block in index.css).
+  // The preview draws the same thing the job will: landscape is the register at its own size,
+  // portrait is that same register fitted to the portrait width (210 / 420 = 0.5), so the
+  // worker names and day numbers stay whole instead of being squeezed into 3mm columns.
+  const PORTRAIT_FIT = 0.5;
+  const sheetWidth = activeLayout.orientation === 'portrait'
+    ? 420 * MILLIMETRES_TO_PIXELS * PORTRAIT_FIT
+    : activeLayout.width * MILLIMETRES_TO_PIXELS;
+  const sheetHeight = activeLayout.height * MILLIMETRES_TO_PIXELS;
 
   return <div className="module attendance-report-page">
     <div className="module-header"><h2>📊 Attendance Report</h2><p className="hint">Generate detailed logs, worker summaries and an official printable register.</p></div>
@@ -231,9 +281,11 @@ export default function AttendanceReport() {
           onClick={() => {
             if (!validateRange()) return;
             setMessage('');
-            // The print stylesheet hides everything except the register block, so the
-            // browser's own "Save as PDF" produces the official sheet.
-            window.print();
+            // The print stylesheet hides everything except the register sheet, so the
+            // browser's own "Save as PDF" produces the official page. No page size is forced:
+            // the dialog's own Portrait / Landscape choice decides the paper, which is the one
+            // thing the user can still change at this point.
+            runPrintJob({ bodyClass: activeLayout.bodyClass });
           }}
         >
           🖨 Print / PDF Register
@@ -244,8 +296,8 @@ export default function AttendanceReport() {
     {exporting && <p className="report-progress">Preparing records and generating Excel workbook...</p>}
     {message && <p className="settings-success">{message}</p>}{error && <p className="auth-error">{error}</p>}
 
-    // A 2-column grid on every screen size, so the four summary metrics always read as a
-    // tidy 2x2 block instead of one long vertical list.
+    {/* A 2-column grid on every screen size, so the four summary metrics always read as a
+        tidy 2x2 block instead of one long vertical list. */}
     <div className="att-dash-cards report-kpi-cards report-kpi-grid">
       <div className="att-card att-card-green"><span className="att-card-count">{registerRows.length}</span><span className="att-card-label">👷 Total Workers</span></div>
       <div className="att-card att-card-orange"><span className="att-card-count">{attendanceRate}%</span><span className="att-card-label">📈 Attendance Rate</span></div>
@@ -275,13 +327,95 @@ export default function AttendanceReport() {
     </div>
 
     {/* ---------------- Official printable register ---------------- */}
-    <section className="print-register" id="attendance-register">
+    <div className="register-preview-bar">
+      <div className="erp-segmented" role="tablist" aria-label="Print layout">
+        {Object.entries(REGISTER_LAYOUTS).map(([key, option]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={layout === key}
+            className={`erp-segment${layout === key ? ' active' : ''}`}
+            onClick={() => setLayout(key)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <span className="hint">
+        Print layout preview — {activeLayout.page}. The sheet is shown at its real print size;
+        scroll sideways on a narrow window. The same layout is sent to the printer.
+      </span>
+    </div>
+
+    <div className="print-sheet-frame">
+      <section
+        className={`print-register is-${activeLayout.orientation}`}
+        id="attendance-register"
+        data-sheet-width={Math.round(sheetWidth)}
+        data-sheet-height={Math.round(sheetHeight)}
+      >
       <header className="print-register-header">
         <h2 className="print-register-company">{COMPANY_NAME}</h2>
         <p className="print-register-title">Factory Attendance Register</p>
         <p className="print-register-period">{registerPeriod}</p>
       </header>
 
+      {activeLayout.orientation === 'portrait' ? (
+        /* PORTRAIT: the monthly summary, not the day grid.
+
+           The register has up to 31 day columns. On A4 portrait the printing area is 190mm
+           wide, which gives each day column ~2mm once the worker details and the four totals
+           have their space — "101112131415…" with no gap, and no amount of CSS makes 38 columns
+           readable in 190mm. Portrait therefore prints what portrait can hold properly: every
+           worker's month as one row of totals. The full day-by-day grid is the Landscape sheet. */
+        <div className="print-register-table-wrap">
+          <table className="print-register-table print-register-summary-table">
+            <thead>
+              <tr>
+                <th>Worker ID</th>
+                <th>Worker Name</th>
+                <th>Department</th>
+                <th>Present</th>
+                <th>Late</th>
+                <th>Absent</th>
+                <th>Leave</th>
+                <th>Present + Late %</th>
+                <th>OT Hours</th>
+              </tr>
+            </thead>
+            <tbody>
+              {registerRows.map((row) => (
+                <tr key={row.workerId}>
+                  <td>{row.workerId}</td>
+                  <td className="print-register-name">{row.name}</td>
+                  <td>{row.department}</td>
+                  <td>{row.present}</td>
+                  <td>{row.late}</td>
+                  <td>{row.absent}</td>
+                  <td>{row.leave}</td>
+                  <td>{registerDays ? Math.round(((row.present + row.late) / registerDays) * 1000) / 10 : 0}%</td>
+                  <td>{row.overtime.toFixed(2)}</td>
+                </tr>
+              ))}
+              {!registerRows.length && (
+                <tr><td colSpan={9} className="empty-row">No workers match the current filters.</td></tr>
+              )}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={3}>TOTAL</td>
+                <td>{totals.present}</td>
+                <td>{totals.late}</td>
+                <td>{totals.absent}</td>
+                <td>{totals.leave}</td>
+                <td>{attendanceRate}%</td>
+                <td>{totals.overtime.toFixed(2)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      ) : (
       <div className="print-register-table-wrap">
         <table className="print-register-table">
           <thead>
@@ -324,7 +458,11 @@ export default function AttendanceReport() {
           </tfoot>
         </table>
       </div>
+      )}
 
+      {/* The month totals sit directly under the grid they add up, on the SAME page. There is
+          deliberately no second table here: the register is one document of one page, and a
+          second list of the same workers only created a second sheet. */}
       <div className="print-register-meta">
         <span>Total Workers: {registerRows.length}</span>
         <span>Present: {totals.present}</span>
@@ -332,6 +470,7 @@ export default function AttendanceReport() {
         <span>Late: {totals.late}</span>
         <span>Leave: {totals.leave}</span>
         <span>Total OT: {totals.overtime.toFixed(2)} h</span>
+        <span>Attendance Rate: {attendanceRate}%</span>
       </div>
 
       <footer className="print-register-footer">
@@ -343,6 +482,7 @@ export default function AttendanceReport() {
         <div className="print-signature"><span className="print-signature-line" /><span>Checked By</span></div>
         <div className="print-signature"><span className="print-signature-line" /><span>Approved By</span></div>
       </footer>
-    </section>
+      </section>
+    </div>
   </div>;
 }

@@ -4,10 +4,26 @@ import { useRole } from '../context/RoleContext';
 import { useData } from '../context/DataContext';
 import { useActivity } from '../context/ActivityContext';
 import { useNavigate, Link } from 'react-router-dom';
+import { announcePageTitle } from '../utils/pageTitle';
 import { todayKey } from '../services/notificationService';
+import { useQualityAlerts } from '../hooks/useQualityAlerts';
 import ProfileModal from './ProfileModal';
 
 const COMPANY_NAME = 'ART BOUTIQUE SRL';
+
+/**
+ * Lets a page change the title shown beside the menu toggle (components/Sidebar.jsx).
+ *
+ * Most screens need nothing: the bar derives their name from the route. A screen whose menu
+ * label is not what the page should be called announces its own name here.
+ */
+export function usePageTitle(title) {
+  useEffect(() => {
+    if (!title) return undefined;
+    announcePageTitle(title);
+    return () => announcePageTitle('');
+  }, [title]);
+}
 
 // Hold time that turns a press into a long press, how long UNDO is offered, and how far a
 // finger may drift (px) before the press counts as a scroll instead of a hold.
@@ -98,6 +114,10 @@ export default function Header() {
   const { getData, cloudError } = data;
   const activity = useActivity() || NO_ACTIVITY;
   const { notifications, unreadCount, markRead, markAllRead, removeNotification, loadError, ready } = activity;
+  // The quality alerts live in the bell now, not in a tab of the Quality screen.
+  // The hook returns [] for a role that may not see them, so the bell degrades to
+  // the activity notifications it always showed.
+  const qualityAlerts = useQualityAlerts();
   const navigate = useNavigate();
   const [accountOpen, setAccountOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -136,7 +156,7 @@ export default function Header() {
   const hiddenUnreadToday = allNotifs.filter((row) => row && hiddenIds.has(row.id) && !row.read && row.day === today).length;
   const rawUnread = Number.isFinite(Number(unreadCount)) ? Number(unreadCount) : 0;
   const safeUnread = Math.max(0, rawUnread - hiddenUnreadToday);
-  const notifCount = safeUnread + pendingLeave.length + mgrList.length;
+  const notifCount = safeUnread + pendingLeave.length + mgrList.length + qualityAlerts.length;
   // Shown only while the first snapshot is still on its way, so an empty list is never
   // mistaken for "no activity today".
   const notifLoading = !ready;
@@ -414,9 +434,27 @@ export default function Header() {
                 </div>
                 {loadError && <p className="notif-dropdown-error">{loadError}</p>}
                 {notifLoading && <p className="hint notif-loading">Loading today's activity…</p>}
-                {!notifLoading && notifList.length === 0 && pendingLeave.length === 0 && mgrList.length === 0 && (
+                {!notifLoading && notifList.length === 0 && pendingLeave.length === 0 && mgrList.length === 0 && qualityAlerts.length === 0 && (
                   <p className="hint">Nothing new right now.</p>
                 )}
+
+                {/* Quality alerts — the rules the Quality Control screen evaluates,
+                    shown here so a supervisor sees them without opening the module. */}
+                {qualityAlerts.map((alert) => (
+                  <button
+                    key={`qa-${alert.fingerprint}`}
+                    type="button"
+                    className={`notif-dropdown-item notif-clickable notif-quality-${alert.severity}`}
+                    onClick={() => { setNotifOpen(false); navigate('/erp/quality'); }}
+                  >
+                    <div className="notif-item-head">
+                      <span className="notif-item-icon">{alert.severity === 'critical' ? '🔴' : '🟠'}</span>
+                      <strong>{alert.title}</strong>
+                    </div>
+                    <p className="notif-item-summary">{alert.message}</p>
+                    {alert.meta?.line && <p className="notif-item-action">Line: {alert.meta.line}</p>}
+                  </button>
+                ))}
 
                 {notifList.map((row) => {
                   const armed = armedId === row.id;
@@ -519,10 +557,14 @@ export default function Header() {
                   <strong>{user?.username || 'User'}</strong>
                   <small>{user?.email}</small>
                 </div>
-                {/* Order: Profile → History → Settings → Switch Account → Log Out */}
+                {/* Order: Profile → History → Settings → Quality Settings → Switch Account → Log Out */}
                 <button className="account-dropdown-item" onClick={() => { setAccountOpen(false); setProfileOpen(true); }}>👤 <span>Profile / Account</span></button>
                 <button className="account-dropdown-item" onClick={() => go('/history')}>📜 <span>History</span></button>
                 <button className="account-dropdown-item" onClick={() => go('/settings')}>⚙️ <span>Settings</span></button>
+                {/* The Quality module's thresholds and default AQL plan used to be a
+                    tab of the Quality Control screen. They are SETTINGS, so they live
+                    in the profile menu with the rest. */}
+                <button className="account-dropdown-item" onClick={() => go('/erp/quality?tab=settings')}>🔎 <span>Quality Settings</span></button>
                 <button className="account-dropdown-item" onClick={requestSwitchAccount}>🔄 <span>Add / Switch Another Account</span></button>
                 <button className="account-dropdown-item account-dropdown-logout" onClick={() => { setAccountOpen(false); if (typeof logout === 'function') logout('signin'); }}>🚪 <span>Log Out</span></button>
               </div>

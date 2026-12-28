@@ -10,6 +10,7 @@ import {
   PRODUCTION_DETAILS_TITLE,
   COLOR_SUGGESTIONS,
   SIZE_PRESETS,
+  SELECT_PROCESS_LABEL,
   computeDailySummary,
   emptyHourly,
 } from '../config/dailyProductionForm';
@@ -287,6 +288,9 @@ export function DailyProductionForm({
   // The processes chosen for this entry, one target each. `processes` is the list of
   // names; `targets` maps a name to the daily target set for it. Both live on the
   // form values so a saved entry reloads exactly as it was entered.
+  // The full employee roster, as SearchableSelect options. Built by the caller
+  // from the employee master so the Employee box always lists everybody.
+  employeeOptions = [],
   onSetProcessTargets,
 }) {
   // When the caller wires up Order Management, the order-owned fields are shown
@@ -313,6 +317,7 @@ export function DailyProductionForm({
             orderFieldNames={orderFieldNames}
             orderOptions={orderOptions}
             processOptions={processOptions}
+            employeeOptions={employeeOptions}
             onSelectOrder={onSelectOrder}
             onSelectProcess={onSelectProcess}
             capacity={capacity}
@@ -405,6 +410,7 @@ export function DailyProductionForm({
               orderFieldNames={orderFieldNames}
               orderOptions={orderOptions}
               processOptions={processOptions}
+              employeeOptions={employeeOptions}
               onSelectOrder={onSelectOrder}
               onSelectProcess={onSelectProcess}
               capacity={capacity}
@@ -512,10 +518,22 @@ function DetailsFields({
   processOptions,
   onSelectOrder,
   onSelectProcess,
+  employeeOptions = [],
 }) {
   // The processes chosen for this entry, and the target set for each.
   const chosenProcesses = splitValues(formValues.processes ?? formValues.process);
   const targets = formValues.process_targets || {};
+  const savedOrderId = formValues.orderId ?? formValues.order_id;
+  const savedStyle = formValues.style || formValues.styleNo || '';
+  const selectedOrderOption = orderOptions.find((option) => (
+    savedOrderId !== undefined && savedOrderId !== null
+    && String(option.value) === String(savedOrderId)
+  )) || orderOptions.find((option) => (
+    String(option.order?.order_no || option.order?.orderNo || '') === String(formValues.order_no || formValues.orderNo || '')
+    && String(option.order?.style || option.order?.styleNo || '') === String(savedStyle)
+  )) || orderOptions.find((option) => (
+    String(option.order?.style || option.order?.styleNo || '') === String(savedStyle)
+  ));
 
   /** Toggles one process, seeding its target box from the sheet's own figure. */
   function setChosenProcesses(next) {
@@ -531,27 +549,54 @@ function DetailsFields({
     <>
       {orderDriven && !readOnly && (
         <label className="form-field" style={{ marginBottom: 14, maxWidth: 520 }}>
-          <span>Select Style / Order No <em className="req-star">*</em></span>
+          <span>Style No <em className="req-star">*</em></span>
           <SearchableSelect
-            value={formValues.style || ''}
-            onChange={(style) => {
-              const order = orderOptions.find((o) => String(o.value) === String(style));
+            value={selectedOrderOption?.value || ''}
+            onChange={(orderId) => {
+              const order = orderOptions.find((option) => String(option.value) === String(orderId));
               // `orderPrefill` only returns values the order actually holds, so
               // picking a second style never blanks a field left from the first
               // that the new order does not carry.
-              onSelectOrder(style, order, orderPrefill(order?.order) || {});
+              onSelectOrder(orderId, order, orderPrefill(order?.order) || {});
             }}
             options={orderOptions}
-            placeholder="Search style, order no or buyer…"
+            placeholder="Select style..."
             emptyMessage="No orders yet — register one in Order Management → Order Input"
-            ariaLabel="Select the style or order this production entry belongs to"
+            ariaLabel="Select the style this production entry belongs to"
             renderOption={(o) => o.label}
           />
         </label>
       )}
 
       <div className="dp-detail-grid">
+        {/* EMPLOYEE comes first, and is drawn here rather than from the field
+            list so it can never be swallowed by another branch: it is the first
+            box the supervisor fills, and it must offer the COMPLETE roster.
+
+            An order carries its own supervisor/operator, but that is a DEFAULT —
+            the box stays a full searchable list of every employee, so anybody can
+            be picked for the day actually being recorded. */}
+        <div className="form-field dp-employee-field">
+          <span>Employee <em className="req-star">*</em>{orderDriven && formValues.employee ? <em className="auto-note"> (from order — changeable)</em> : null}</span>
+          {/* A SEARCHABLE dropdown over the whole Manpower Management roster: type
+              a name (or an Employee ID / department) and the list filters live, so
+              picking one person out of a full factory does not mean scrolling. */}
+          <SearchableSelect
+            id="dp-employee"
+            value={formValues.employee || ''}
+            onChange={(v) => onChange({ ...formValues, employee: v })}
+            options={employeeOptions}
+            placeholder="Search employee name or ID…"
+            emptyMessage="No employee matches — check Manpower Management → Line Deployment"
+            disabled={readOnly}
+            ariaLabel="Search and select the employee this entry belongs to"
+          />
+        </div>
+
         {ORDER_DETAIL_FIELDS.map((field) => {
+          // The employee box is rendered above, in its marked position.
+          if (field.name === 'employee') return null;
+
           // Colour and Size Range hold SEVERAL values, so each gets the SAME
           // checkbox dropdown Order Input uses: a searchable list of options with
           // a tick beside each, an "Add" row for a value the list does not carry,
@@ -602,8 +647,10 @@ function DetailsFields({
                   value={chosenProcesses}
                   onChange={setChosenProcesses}
                   options={processOptions}
-                  placeholder="Search operation… (pick one or more)"
-                  emptyMessage="No operations on this style's uploaded sheet"
+                  // The unselected state reads exactly "Select Process", the same
+                  // label the plain dropdown shows when a style has no sheet.
+                  placeholder={SELECT_PROCESS_LABEL}
+                  emptyMessage="No operations found — pick another style or upload a process sheet"
                   ariaLabel="Select one or more operations this entry records"
                 />
 
@@ -677,7 +724,12 @@ function DetailsFields({
           return (
             <FieldInput
               key={field.name}
-              field={field}
+              // The operation field is offered the selected style's own sheet, so
+              // the dropdown lists real operations; FieldInput falls back to the
+              // standard list when the sheet is empty.
+              field={field.name === 'process'
+                ? { ...field, type: 'process-select', options: processOptions.map((o) => o.value) }
+                : field}
               value={formValues[field.name]}
               formValues={formValues}
               onChange={(v) => onChange({ ...formValues, [field.name]: v })}

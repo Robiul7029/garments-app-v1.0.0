@@ -26,9 +26,10 @@ describe('the colour options', () => {
 
   it('follows the standard suggestions, without a source hint', () => {
     const options = colorOptionsFor(ORDER, []);
-    const suggestion = options.find((o) => o.value === 'White');
+    const suggestion = options.find((o) => o.value === '16');
     expect(suggestion).toMatchObject({ hint: '' });
-    expect(COLOR_SUGGESTIONS).toContain('White');
+    expect(COLOR_SUGGESTIONS).toEqual(['01', '16', '33', '40', '42', '44', '70', '72', '76', '83']);
+    expect(COLOR_SUGGESTIONS).not.toContain('Charcoal');
   });
 
   it('carries a colour added by hand, flagged as such', () => {
@@ -43,10 +44,10 @@ describe('the colour options', () => {
   });
 
   it('does not duplicate a standard suggestion the order already carries', () => {
-    const options = colorOptionsFor({ color: 'White' }, []);
-    expect(options.filter((o) => o.value === 'White')).toHaveLength(1);
+    const options = colorOptionsFor({ color: '16' }, []);
+    expect(options.filter((o) => o.value === '16')).toHaveLength(1);
     // And it is the ORDER's entry that wins, so the hint is kept.
-    expect(options.find((o) => o.value === 'White').hint).toBe('On this order');
+    expect(options.find((o) => o.value === '16').hint).toBe('On this order');
   });
 
   it('pre-loads NO colour when no order is selected', () => {
@@ -80,7 +81,7 @@ describe('the colour options', () => {
     // brief asks for — with the suggestions after them.
     const values = colorOptionsFor(ORDER, []).map((o) => o.value);
     expect(values.slice(0, 2)).toEqual(['Navy', 'Black']);
-    expect(values).toContain('White');
+    expect(values).toContain('01');
     // Omitting the suggestions keeps only the order's colours plus the hand-added ones.
     expect(colorOptionsFor(ORDER, [], { includeSuggestions: false }).map((o) => o.value))
       .toEqual(['Navy', 'Black']);
@@ -111,7 +112,7 @@ describe('adding a colour by hand', () => {
     // The caller then SELECTS the existing spelling rather than adding a second entry.
     expect(addColorOption([], 'navy', [{ value: 'Navy' }])).toBeNull();
     expect(addColorOption(['Navy'], 'NAVY', [])).toBeNull();
-    expect(addColorOption([], 'White', COLOR_SUGGESTIONS.map((c) => ({ value: c })))).toBeNull();
+    expect(addColorOption([], '16', COLOR_SUGGESTIONS.map((c) => ({ value: c })))).toBeNull();
   });
 });
 

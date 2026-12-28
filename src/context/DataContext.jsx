@@ -156,7 +156,7 @@ const seed = {
     { id: 2, date: '2026-08-19', line: 'Line-1', process: 'Collar Attach', checked: 280, defect_qty: 18 },
   ],
   'order-model': [
-    { id: 1, buyer: 'H&M', style: 'STY-1001', qty: 5000, start_date: '2026-08-10', ship_date: '2026-09-20' },
+    { id: 1, buyer: 'H&M', style: 'STY-1001', order_no: 'PO-1001', qty: 5000, start_date: '2026-08-10', ship_date: '2026-09-20' },
     { id: 2, buyer: 'Zara', style: 'STY-1002', qty: 1500, start_date: '2026-08-05', ship_date: '2026-08-30' },
   ],
   'cutting-plan': [
@@ -177,7 +177,7 @@ const seed = {
     { id: 1, style: 'STY-1001', washable: 'Yes', ready_qty: 400, pending_qty: 120 },
   ],
   'send-to-washing': [
-    { id: 1, date: '2026-08-19', style: 'STY-1001', color: 'Black', qty_sent: 400 },
+    { id: 1, date: '2026-08-19', style: 'STY-1001', order_no: 'PO-1001', color: 'Black', qty_sent: 400 },
   ],
   'received-from-washing': [
     { id: 1, date: '2026-08-18', style: 'STY-1000', color: 'Navy', qty_received: 350 },
@@ -620,13 +620,18 @@ export function DataProvider({ children }) {
   }, [data, actor, note, persistRow, applyWrite]);
 
   const deleteEntry = useCallback((key, id) => {
-    const previous = (data[key] || []).find((row) => row.id === id) || { id };
-    setData((prev) => applyWrite(prev, key, (prev[key] || []).filter((row) => row.id !== id)));
+    const normalizedId = String(id);
+    const previous = (data[key] || []).find((row) => rowIdOf(row) === normalizedId) || { id };
+    setData((prev) => applyWrite(
+      prev,
+      key,
+      (prev[key] || []).filter((row) => rowIdOf(row) !== normalizedId),
+    ));
     note('delete', { key, entry: previous, actor, summary: activitySummary('delete', key, previous), actionRequired: 'Confirm the removal is intended' });
     if (NON_CLOUD_KEYS.has(key)) return;
     // A row another device is writing can briefly reappear until the delete's own
     // snapshot arrives; it is the server's answer that finally decides.
-    removeRow(key, id)
+    removeRow(key, normalizedId)
       .catch((error) => reportCloudError(syncErrorFor(error)));
   }, [data, actor, note, applyWrite]);
 

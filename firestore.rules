@@ -259,6 +259,10 @@ service cloud.firestore {
     // so the rest of the database stays closed and the grant is auditable.
     match /buyers/{document=**}              { allow read, write: if request.auth != null; }
     match /buyerContacts/{document=**}       { allow read, write: if request.auth != null; }
+    // The order book the Order Input screen writes. Without this block the Quality
+    // module's Order No dropdown read nothing and the console reported:
+    //   [ERP] live read failed for "order-model": Missing or insufficient permissions.
+    match /order-model/{document=**}         { allow read, write: if request.auth != null; }
     match /orders/{document=**}              { allow read, write: if request.auth != null; }
     match /purchaseOrders/{document=**}      { allow read, write: if request.auth != null; }
     match /poLines/{document=**}             { allow read, write: if request.auth != null; }
@@ -274,11 +278,34 @@ service cloud.firestore {
     match /cuttingPlans/{document=**}        { allow read, write: if request.auth != null; }
     match /cuttingBatches/{document=**}      { allow read, write: if request.auth != null; }
     match /cuttingEntries/{document=**}      { allow read, write: if request.auth != null; }
+    match /cuttingDailyReports/{reportId} {
+      allow read: if request.auth != null;
+      allow create: if isCuttingWriter()
+                    && (request.resource.data.get('revisionOf', '') == '' || isCuttingApprover());
+      allow update: if isCuttingWriter()
+                    && resource.data.get('status', '') != 'Approved'
+                    && (
+                      request.resource.data.get('status', '') in ['Draft', 'Submitted']
+                      || (request.resource.data.get('status', '') in ['Approved', 'Rejected'] && isCuttingApprover())
+                    );
+      allow delete: if isApprover();
+    }
     match /lineInputs/{document=**}          { allow read, write: if request.auth != null; }
-    match /defectCategories/{document=**}    { allow read, write: if request.auth != null; }
-    match /inlineQc/{document=**}            { allow read, write: if request.auth != null; }
-    match /endLineQc/{document=**}           { allow read, write: if request.auth != null; }
-    match /finalInspections/{document=**}    { allow read, write: if request.auth != null; }
+    // ---- Quality Management module ------------------------------------------
+    // The module's own collections. A signed-in account may read them (the
+    // dashboard is a read surface for every role); the WRITE grant is the same
+    // one the client matrix gives, so a role that cannot create an inspection in
+    // the UI cannot create one by calling the SDK either.
+    //
+    // The manager family holds every action on this module (see
+    // MODULE_FULL_ACCESS in config/erpRoles.js) — that is the "Manager has full
+    // Quality Control permissions" rule, stated once on each side.
+    match /defectCategories/{document=**}    { allow read: if request.auth != null; allow write: if isQualityWriter(); }
+    match /inlineQc/{document=**}            { allow read: if request.auth != null; allow write: if isQualityWriter(); }
+    match /endLineQc/{document=**}           { allow read: if request.auth != null; allow write: if isQualityWriter(); }
+    match /finalInspections/{document=**}    { allow read: if request.auth != null; allow write: if isQualityWriter(); }
+    match /reworkJobs/{document=**}          { allow read: if request.auth != null; allow write: if isQualityWriter(); }
+    match /qualitySettings/{document=**}     { allow read: if request.auth != null; allow write: if isQualityWriter(); }
     match /stores/{document=**}              { allow read, write: if request.auth != null; }
     match /items/{document=**}               { allow read, write: if request.auth != null; }
     match /stockLedger/{document=**}         { allow read, write: if request.auth != null; }
@@ -362,6 +389,70 @@ service cloud.firestore {
       return request.auth != null
         && exists(/databases/$(database)/documents/managerDirectory/$(request.auth.uid))
         && get(/databases/$(database)/documents/managerDirectory/$(request.auth.uid)).data.status == 'approved';
+    }
+
+    // ---- Quality Management writers -----------------------------------------
+    //
+    // Who may WRITE a quality record. Mirrors MODULE_FULL_ACCESS in
+    // config/erpRoles.js, so the UI and the server answer the same question:
+    //
+    //   - the approver (super admin) and an approved manager hold every action;
+    //   - the quality roles (qc / supervisor / finishing) record inspections;
+    //   - a production manager records and corrects them.
+    //
+    // A role NOT named here can still READ the module (the dashboard is a read
+    // surface) but cannot change a record — which is what keeps an inspector
+    // from deleting somebody else's inspection.
+    function isQualityWriter() {
+      return request.auth != null && (
+        isApprover()
+        || isManager()
+        || hasErpRole('qc')
+        || hasErpRole('supervisor')
+        || hasErpRole('production_manager')
+        || hasErpRole('finishing')
+        || hasErpRole('management')
+        || hasErpRole('gm')
+      );
+    }
+
+    function isCuttingWriter() {
+      return request.auth != null && (
+        isApprover()
+        || isManager()
+        || hasErpRole('cutting')
+        || hasErpRole('supervisor')
+        || hasErpRole('production_manager')
+      );
+    }
+
+    function isCuttingApprover() {
+      return isApprover() || isManager() || hasErpRole('production_manager');
+    }
+
+    // True when the signed-in user's own record names `role` in erpRole or erpRoles.
+    // Read from users/{uid}, which is the document the client matrix reads too.
+    //
+    // `erpRoles` is OPTIONAL on a user record: an account created before the ERP
+    // role list existed carries only `erpRole`, and a legacy manager carries
+    // neither. Testing `role in data.erpRoles` on a missing field makes the whole
+    // rule evaluate to an error, which Firestore reports as
+    // "Missing or insufficient permissions" — the exact message the Quality
+    // screen showed for `reworkJobs`. The field is therefore checked for
+    // existence first, and the legacy `role: 'manager'` shape is accepted too.
+    function hasErpRole(role) {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.erpRole == role
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.erpRoles is list
+            && role in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.erpRoles
+          )
+          || (
+            role == 'production_manager'
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'manager'
+          )
+        );
     }
   }
 }

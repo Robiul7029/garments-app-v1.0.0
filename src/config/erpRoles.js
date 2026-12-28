@@ -239,7 +239,7 @@ export const PERMISSIONS = {
     // it at VIEW was what hid every upload control from a signed-in manager.
     [MODULE.ORDERS]: [V, C, E, D, A, X],
     // Cutting and Line Input are production manager screens too.
-    [MODULE.PRODUCTION_CUTTING]: [V, C, E, D, X, U],
+    [MODULE.PRODUCTION_CUTTING]: [V, C, E, D, A, X, U],
     [MODULE.LINE_INPUT]: [V, C, E, D, X, U],
     [MODULE.PLANNING]: [V],
     [MODULE.PRODUCTION]: [V, C, E, D, A, X],
@@ -317,6 +317,7 @@ export const PERMISSIONS = {
   [ROLES.CUTTING]: {
     [MODULE.DASHBOARD]: [V],
     [MODULE.ALERTS]: [V],
+    [MODULE.PRODUCTION_CUTTING]: [V, C, E, X],
     [MODULE.PRODUCTION]: [V, C, E],
     [MODULE.OPERATOR_PERFORMANCE]: [V],
     [MODULE.MANPOWER]: [V],
@@ -366,12 +367,62 @@ function allModulesAllActions() {
 // ---- Lookup helpers --------------------------------------------------------
 
 /**
+ * MODULE-SPECIFIC OVERRIDES.
+ *
+ * A role that owns a module outright holds every action on it, whatever the
+ * matrix above says. This exists because the Quality Control module is run by
+ * the factory's managers: a Manager who can see the quality dashboard but is
+ * refused "create inspection" / "delete record" is a broken workflow, and the
+ * refusal surfaced as "You do not have permission" on a page the same person is
+ * responsible for.
+ *
+ * Deliberately narrow, so nothing else widens:
+ *   - it names ONE module (quality) and ONE set of roles (the manager family);
+ *   - every other module keeps exactly the grants in `PERMISSIONS` above;
+ *   - a role NOT listed here is untouched, so an inspector still cannot delete.
+ *
+ * The same rule is mirrored in firestore.rules (`isQualityManager()`), so the
+ * UI and the server agree — neither one alone is trusted.
+ */
+export const MODULE_FULL_ACCESS = {
+  [MODULE.QUALITY]: [
+    ROLES.PRODUCTION_MANAGER,
+    ROLES.MANAGEMENT,
+    ROLES.GM,
+    ROLES.SUPER_ADMIN,
+    // The legacy Manager Access portal's approved manager. `collectRoles` maps that
+    // record to `production_manager`; the legacy `manager` key is named here too so
+    // the rule is readable on its own. Without it a manager who signed in through
+    // that portal could be refused create / edit / delete on the page they own.
+    'manager',
+  ],
+};
+
+/** Every action the app knows, for a module a role owns outright. */
+const ALL_ACTIONS = Object.values(ACTION);
+
+/**
+ * True when `role` holds every action on `moduleKey` by the override above.
+ * Exported so a screen can say WHY a control is available, and so the rules
+ * generator can emit the same list.
+ */
+export function hasModuleFullAccess(role, moduleKey) {
+  return (MODULE_FULL_ACCESS[moduleKey] || []).includes(role);
+}
+
+/**
  * Actions a user holds on a module.
  * `record` is the users/{uid} document: { roles: [...], isSuperAdmin: bool }.
  */
 export function actionsFor(record, moduleKey) {
   if (!record) return [];
   const held = collectRoles(record);
+  // The legacy Manager Access portal stores `role: 'manager'` (session role
+  // `admin`) and no `erpRoles` list. `collectRoles` maps that record to the
+  // production-manager role; the legacy `manager` key is added here as well so
+  // MODULE_FULL_ACCESS can name it directly. Approval still gates: an unapproved
+  // manager is not mapped.
+  if (isLegacyManagerRecord(record) && !held.includes('manager')) held.push('manager');
   const merged = new Set();
   held.forEach((role) => {
     (PERMISSIONS[role]?.[moduleKey] || []).forEach((a) => merged.add(a));
@@ -381,6 +432,10 @@ export function actionsFor(record, moduleKey) {
   // approve / upload) come from the role matrix. A null record is still "not signed in"
   // and is answered above, so this widens nothing for a visitor.
   merged.add(ACTION.VIEW);
+  // A role that OWNS the module holds every action on it (see MODULE_FULL_ACCESS).
+  if (held.some((role) => hasModuleFullAccess(role, moduleKey))) {
+    ALL_ACTIONS.forEach((a) => merged.add(a));
+  }
   return withUpload([...merged]);
 }
 

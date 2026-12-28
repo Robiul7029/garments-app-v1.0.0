@@ -41,6 +41,8 @@ vi.mock('../../../../components/erp/useErpDashboardModel', async (importOriginal
       buyerChart: [],
       stockGraph: [],
       quality: { checked: 0, passed: 0, rework: 0, reject: 0, dhu: 0, rejectPct: 0 },
+      // The sector cards read this; an empty set is a valid picture.
+      qualitySectors: { rows: [], rework: [], defects: [] },
       alertSummary: { critical: 0, warning: 0 },
       topAlerts: [],
     }),
@@ -69,9 +71,13 @@ describe('the dashboard header', () => {
     expect(html).toContain('1 low');
   });
 
-  it('keeps the Dashboard title', () => {
-    expect(header).toContain('Dashboard');
-    expect(header).toContain('rge-dash-title');
+  it('does not repeat the page title in the content body', () => {
+    // The page name is shown inline beside the ☰ button (Sidebar.jsx); a second
+    // "Dashboard" heading at the top of the body was a duplicate.
+    expect(html).not.toContain('rge-dash-title');
+    expect(html).not.toContain('rge-dash-head');
+    expect(html).not.toContain('<h1');
+    expect(html).not.toContain('>Dashboard<');
   });
 
   it('has no factory/date subtitle', () => {
@@ -81,8 +87,8 @@ describe('the dashboard header', () => {
   });
 
   it('has no top-right action buttons', () => {
-    expect(header).not.toContain('rge-dash-actions');
-    expect(header).not.toContain('Run alert rules');
-    expect(header).not.toContain('Open reports');
+    expect(html).not.toContain('rge-dash-actions');
+    expect(html).not.toContain('Run alert rules');
+    expect(html).not.toContain('Open reports');
   });
 });

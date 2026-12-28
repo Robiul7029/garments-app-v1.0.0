@@ -1,5 +1,15 @@
 import React, { useMemo } from 'react';
 import { isInMonth } from '../utils/attendance';
+import {
+  formatLateMinutes,
+  formatOtHours,
+  isAbsentStatus,
+  recordLateMinutes,
+  recordOvertimeHours,
+  TOTAL_LATE_LABEL,
+  TOTAL_OT_LABEL,
+  workerMonthSummary,
+} from '../utils/attendanceExport';
 
 function today() {
   return new Date().toISOString().slice(0, 10);
@@ -28,23 +38,12 @@ function isSunday(activeMonth, day) {
   return new Date(year, month - 1, day).getDay() === 0;
 }
 
-// A shift that starts after this minute counts as late. Mirrors the rule in
-// LateAttendance.jsx so both reports agree on what "late" and "N mins late" mean.
-const SCHEDULED_MINUTES = 8 * 60;
-
-function minutesFromTime(value) {
-  if (!value) return null;
-  const [hours, minutes] = String(value).split(':').map(Number);
-  if (Number.isNaN(hours) || Number.isNaN(minutes)) return null;
-  return hours * 60 + minutes;
-}
+// A shift that starts after this minute counts as late. The rule itself now lives in
+// `recordLateMinutes` (utils/attendanceExport), shared with the month's Total Late column
+// and the Excel export — two copies of the rule is how a cell and its total drift apart.
 
 export function lateMinutesFor(record = {}) {
-  const stored = Number(record.lateMinutes);
-  if (Number.isFinite(stored) && stored > 0) return Math.round(stored);
-  const arrived = minutesFromTime(record.inTime);
-  if (arrived === null) return 0;
-  return Math.max(0, arrived - SCHEDULED_MINUTES);
+  return recordLateMinutes(record);
 }
 
 // The four summary-card buckets. Every cell maps into exactly one bucket so the cards
@@ -167,11 +166,19 @@ export default function AttendanceMatrixGrid({
                     </th>
                   );
                 })}
+                {/* The month's two totals, at the end of every row: total late minutes and
+                    total overtime hours for THIS worker. They sit in the same table so a
+                    printed or exported sheet carries them without a second pass. */}
+                <th className="att-matrix-head att-matrix-total-head att-matrix-total-head-late">{TOTAL_LATE_LABEL}</th>
+                <th className="att-matrix-head att-matrix-total-head att-matrix-total-head-ot">{TOTAL_OT_LABEL}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((worker, index) => {
                 const workerRecords = byWorkerDay[String(worker.workerId)] || {};
+                // The row's two totals, summed from the SAME per-day figures the cells print
+                // (see `workerMonthSummary`), so the columns are exactly the sum of the row.
+                const monthTotals = workerMonthSummary(worker, records, activeMonth);
                 // Excel zebra striping: row 1, 3, 5 are the darker sky blue.
                 const rowClass = index % 2 === 0 ? 'att-row-odd' : 'att-row-even';
                 return (
@@ -184,12 +191,16 @@ export default function AttendanceMatrixGrid({
                       const record = workerRecords[day];
                       const status = record?.status;
                       const bucket = bucketForStatus(status);
-                      const label = labelForStatus(status);
                       const department = record?.department || worker.department || 'N/A';
                       // With a card filter active, cells of the other buckets are blanked out
                       // so the grid shows only the selected category.
                       const hidden = Boolean(statusFilter) && bucket !== statusFilter;
-                      const lateMinutes = record ? lateMinutesFor(record) : 0;
+                      const lateMinutes = record ? recordLateMinutes(record) : 0;
+                      const otHours = record ? recordOvertimeHours(record) : 0;
+                      // ABSENT FILLS THE CELL. A day marked Absent is not a day with times and
+                      // a status line under them: the whole cell reads "Absent", with no
+                      // in/out, no late minutes and no overtime.
+                      const absent = isAbsentStatus(status);
                       const sunday = isSunday(activeMonth, day);
                       // A Sunday with no saved record is a holiday, so it renders as a blank
                       // tinted cell rather than a row of "N/A" text. An explicit Sunday
@@ -200,28 +211,59 @@ export default function AttendanceMatrixGrid({
                         !hidden && bucket ? `att-cell-${bucket}` : '',
                         hidden ? 'att-cell-muted' : '',
                         !status ? 'att-cell-none' : '',
+                        absent ? 'att-cell-absent-cell' : '',
                         sunday ? 'att-matrix-sunday-cell' : '',
                         isHoliday ? 'att-cell-holiday' : '',
                       ].filter(Boolean).join(' ');
                       return (
                         <td key={day} className={className} title={isHoliday ? 'Sunday' : undefined}>
-                          {hidden || isHoliday ? null : (
-                            <>
-                              <span className="att-cell-dept">{department}</span>
-                              <span className="att-cell-status">{label}</span>
-                              <span className="att-cell-time">{record?.inTime || 'N/A'}</span>
-                              <span className="att-cell-time">{record?.outTime || 'N/A'}</span>
-                              {lateMinutes > 0 && <span className="att-cell-late-min">{lateMinutes} mins late</span>}
-                            </>
+                      {hidden || isHoliday ? null : absent ? (
+                        /* One word across the whole cell — no time lines, no N/A labels. */
+                        <span className="att-cell-absent-label">Absent</span>
+                      ) : !record ? (
+                        /* No saved entry for this day. Left BLANK rather than filled with
+                           "N/A" three times over: a missing entry is absent data, not a
+                           third status, and the month should read as a calendar does. */
+                        <span className="att-cell-none-mark">—</span>
+                      ) : (
+                        <>
+                          <span className="att-cell-dept">{department}</span>
+                          {/* NO "Present" LINE. A normal day is known by its times; the
+                              word only added a line to every cell in the month. An
+                              entry whose status is neither Present nor Absent (Leave,
+                              a custom status) still says so, because that is a fact the
+                              times do not carry. */}
+                          {status && bucket !== FILTER_PRESENT && (
+                            <span className="att-cell-status">{labelForStatus(status)}</span>
                           )}
-                        </td>
-                      );
-                    })}
+                          <span className="att-time-pair">{record.inTime || 'N/A'}–{record.outTime || 'N/A'}</span>
+                          {/* Late minutes and overtime hours ride along with the day
+                              they belong to, and their month totals sit at the end of
+                              the row. Zero shows nothing, so a clean day stays short. */}
+                          {lateMinutes > 0 && (
+                            <span className="att-cell-late-min">Late {formatLateMinutes(lateMinutes)}</span>
+                          )}
+                          {otHours > 0 && (
+                            <span className="att-cell-ot">OT {formatOtHours(otHours)}</span>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  );
+                })}
+
+                {/* The month's totals for this worker: late minutes and overtime hours. */}
+                <td className="att-matrix-total att-matrix-total-late">
+                  {monthTotals.totalLate || '—'}
+                </td>
+                <td className="att-matrix-total att-matrix-total-ot">
+                  {monthTotals.totalOt || '—'}
+                </td>
                   </tr>
                 );
               })}
               {rows.length === 0 && (
-                <tr className="att-row-odd"><td colSpan={visibleDays.length + 1} className="empty-row">No workers match this search.</td></tr>
+                <tr className="att-row-odd"><td colSpan={visibleDays.length + 3} className="empty-row">No workers match this search.</td></tr>
               )}
             </tbody>
           </table>

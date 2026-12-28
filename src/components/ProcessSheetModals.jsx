@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import SearchableSelect from './SearchableSelect';
 import {
-  orderLabel,
-  selectableOrders,
+  findOrderForRecord,
+  styleSelectorOptions,
   withRecomputedTotals,
   dirtyAgainstSheet,
 } from '../config/orderWorkflow';
@@ -65,9 +65,29 @@ export default function ProcessSheetModals({
 
   if (!sheet || !mode) return null;
 
-  const changeStyle = (next) => {
-    const order = orders.find((o) => String(o.style || o.order_no) === String(next)) || {};
-    setDraft((prev) => ({ ...prev, style: next, order_no: order.order_no || prev.order_no || '' }));
+  const orderOptions = styleSelectorOptions(orders);
+  const matchedOrder = findOrderForRecord(orders, draft || {});
+  const currentOrderId = matchedOrder?.id ?? matchedOrder?.orderId;
+  const selectedOrderOption = orderOptions.find((option) => (
+    currentOrderId !== undefined && currentOrderId !== null
+    && String(option.order?.id ?? option.order?.orderId ?? '') === String(currentOrderId)
+  )) || orderOptions.find((option) => (
+    String(option.order?.style || option.order?.styleNo || '') === String(draft?.style || '')
+    && String(option.order?.order_no || option.order?.orderNo || '') === String(draft?.order_no || '')
+  ));
+
+  const changeStyle = (selection) => {
+    const option = orderOptions.find((entry) => entry.value === selection);
+    if (!option) return;
+    const order = option.order || {};
+    const id = order.id ?? order.orderId ?? '';
+    setDraft((prev) => ({
+      ...prev,
+      order_id: id,
+      orderId: id,
+      style: order.style || order.styleNo || '',
+      order_no: order.order_no || order.orderNo || order.po_no || order.poNo || '',
+    }));
   };
 
   /** Adds the typed operation to the sheet and re-derives its totals. */
@@ -166,18 +186,14 @@ export default function ProcessSheetModals({
               {mode === 'edit' && (
                 <div className="dp-detail-grid" style={{ marginBottom: 14 }}>
                   <label className="form-field">
-                    <span>Style / Order</span>
+                    <span>Style No</span>
                     <SearchableSelect
-                      value={draft.style}
+                      value={selectedOrderOption?.value || ''}
                       onChange={changeStyle}
-                      options={selectableOrders(orders).map((o) => ({
-                        value: o.style || o.order_no,
-                        label: orderLabel(o),
-                        hint: [o.buyer, o.qty ? `${o.qty} pcs` : ''].filter(Boolean).join(' · '),
-                      }))}
-                      placeholder="Search style or order no…"
+                      options={orderOptions}
+                      placeholder="Select style..."
                       emptyMessage="No orders yet"
-                      ariaLabel="Move this sheet to a different style"
+                      ariaLabel="Select a style for this process sheet"
                     />
                   </label>
                   <label className="form-field">

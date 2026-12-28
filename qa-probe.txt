@@ -1,0 +1,71 @@
+﻿url        http://localhost:5174/qa-hourly-colors.html?v=11
+http       200
+load       1904ms
+title      "QA — QC color field"
+bodyChars  1111
+patchright c:\Users\HR\.vscode\extensions\danielsanmedium.dscodegpt-3.24.81\standalone\
+browser    pinned Chromium  C:\Users\HR\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe
+text       ⏱️ Hourly Production Working Day + New Entry ⬇ Download Report NEW QC PRODUCT CHECK ENTRY ⏱️ Hourly Production One box per hour worked 📅 Daily Production One Full Day Output box 🏭 Total Line Output 
+script     {
+ "gridCols": "271.156px 352.516px 271.156px 271.156px",
+ "parentOfColorBlock": "dp-detail-grid hourly-header-grid qc-with-check-type",
+ "kids": [
+  {
+   "cls": "form-field",
+   "col": "auto/auto",
+   "row": "auto/auto",
+   "x": 119,
+   "y": 273,
+   "w": 271
+  },
+  {
+   "cls": "form-field hourly-order-no",
+   "col": "auto/auto",
+   "row": "auto/auto",
+   "x": 402,
+   "y": 273,
+   "w": 353
+  },
+  {
+   "cls": "form-field hourly-qc-name",
+   "col": "auto/auto",
+   "row": "auto/auto",
+   "x": 767,
+   "y": 273,
+   "w": 271
+  },
+  {
+   "cls": "form-field hourly-check-type",
+   "col": "auto/auto",
+   "row": "auto/auto",
+   "x": 1050,
+   "y": 273,
+   "w": 271
+  },
+  {
+   "cls": "form-field hourly-day-fixed",
+   "col": "1/auto",
+   "row": "2/auto",
+   "x": 119,
+   "y": 346,
+   "w": 271
+  },
+  {
+   "cls": "form-field qc-color-block",
+   "col": "2/auto",
+   "row": "2/auto",
+   "x": 402,
+   "y": 346,
+   "w": 353
+  }
+ ],
+ "colorBlockStyle": {
+  "col": "2",
+  "row": "2"
+ }
+}
+
+console errors/warnings (1):
+  [error] Failed to load resource: the server responded with a status of 404 (Not Found)
+
+requests failed (0):

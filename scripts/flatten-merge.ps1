@@ -14,7 +14,7 @@ $moved = New-Object System.Collections.ArrayList
 $conflicts = New-Object System.Collections.ArrayList
 $skipped = New-Object System.Collections.ArrayList
 
-function Flatten-Folder([string]$rel) {
+function Merge-NestedFolder([string]$rel) {
     $srcDir = Join-Path $innerDir $rel
     $dstDir = if ($rel) { Join-Path $root $rel } else { $root }
     if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
@@ -22,7 +22,7 @@ function Flatten-Folder([string]$rel) {
     foreach ($entry in @(Get-ChildItem -LiteralPath $srcDir -Force -ErrorAction Stop)) {
         if ($entry.PSIsContainer) {
             if (-not $rel -and ($skipTop -contains $entry.Name)) { [void]$skipped.Add("$($entry.Name)\ (regenerable / nested repo)"); continue }
-            Flatten-Folder $(if ($rel) { Join-Path $rel $entry.Name } else { $entry.Name })
+            Merge-NestedFolder $(if ($rel) { Join-Path $rel $entry.Name } else { $entry.Name })
             continue
         }
         $childRel = if ($rel) { Join-Path $rel $entry.Name } else { $entry.Name }
@@ -48,7 +48,7 @@ function Flatten-Folder([string]$rel) {
     }
 }
 
-Flatten-Folder ''
+Merge-NestedFolder ''
 
 $out = @()
 $out += "MODE: $(if ($DryRun) { 'DRY RUN (nothing changed)' } else { 'APPLIED' })"

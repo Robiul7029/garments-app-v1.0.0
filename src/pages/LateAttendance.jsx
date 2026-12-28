@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { deleteAttendanceRecord, subscribeToAttendance } from '../utils/attendance';
+import { attendanceSlotsForRecord, deleteAttendanceRecord, subscribeToAttendance } from '../utils/attendance';
 import { downloadCSV } from '../utils/csv';
 import AttendancePeriodFilter from '../components/AttendancePeriodFilter';
 
@@ -42,6 +42,15 @@ function formatScheduledTime() {
 // Only two things make an attendance record late: an explicit `lateMinutes` above zero, or
 // an in-time that is past the scheduled start. Everything else is ignored.
 function lateMinutesFor(record = {}) {
+  if (String(record.status || '').toLowerCase() === 'absent') return 0;
+  const slots = attendanceSlotsForRecord(record);
+  if (slots.length) {
+    const earliest = slots
+      .map((slot) => minutesFromTime(slot.inTime))
+      .filter((minutes) => minutes !== null)
+      .sort((left, right) => left - right)[0];
+    return earliest === undefined ? 0 : Math.max(0, earliest - SCHEDULED_MINUTES);
+  }
   const stored = Number(record.lateMinutes);
   if (Number.isFinite(stored) && stored > 0) return Math.round(stored);
   const arrived = minutesFromTime(record.inTime);
@@ -240,10 +249,9 @@ export default function LateAttendance() {
 
   return (
     <div className="module-page late-attendance-page">
-      <div className="module-header">
-        <h2>⏰ Late Attendance</h2>
-        <p className="hint">Synced automatically from Smart Attendance — only days a worker actually arrived late are shown.</p>
-      </div>
+      {/* No repeated "Late Attendance" heading: the page name is in the top header, so the
+          controls start immediately. */}
+      <p className="hint">Synced automatically from Smart Attendance — only days a worker actually arrived late are shown.</p>
 
       <div className="attendance-toolbar">
         <div className="attendance-tabs" role="tablist">

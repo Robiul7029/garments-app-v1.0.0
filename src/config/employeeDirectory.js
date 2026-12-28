@@ -761,3 +761,68 @@ export function supervisorNames(directory = [], employeeNamesList = []) {
 
   return names.sort((a, b) => a.localeCompare(b));
 }
+
+// ---- QC staff ----------------------------------------------------------------
+
+/**
+ * True when a person's designation is "QC".
+ *
+ * The QC Product Check form asks WHO took the check, so it must offer the QC
+ * staff — and only them. The match is on the word "QC" as a whole token, so
+ * "QC", "qc", "QC Inspector", "Sr. QC" and "QC Executive" all count, while an
+ * unrelated post that merely contains the letters inside another word does not.
+ * "Quality" / "Quality Inspector" / "Quality Controller" are accepted too, since
+ * a factory writes the same post both ways.
+ *
+ * A bare role is accepted for a record created on the admin Employee Management
+ * screen, which stores `designation` and `role` separately — the same rule
+ * `isSupervisor` keeps, so the two dropdowns read the roster identically.
+ */
+export function isQcStaff(record) {
+  if (!record) return false;
+  const candidates = [record.designation, record.designationName, record.role, record.jobTitle];
+  return candidates.some((value) => {
+    const text = String(value || '').trim().toLowerCase();
+    if (!text) return false;
+    return /\bqc\b/.test(text) || /\bquality\b/.test(text);
+  });
+}
+
+/**
+ * The QC names a dropdown offers — Manpower Management → Line Deployment, filtered
+ * to the QC designation.
+ *
+ * Same rules as `supervisorNames`: only ACTIVE records are offered, names are
+ * de-duplicated case-insensitively and sorted, and a legacy string name with no
+ * record behind it is NOT offered (a name alone carries no designation, so
+ * offering it would be guessing that the person is QC).
+ *
+ * The result is the plain name list a `SearchableSelect` renders as options, so
+ * the form does not have to know how the roster is shaped.
+ */
+export function qcStaffNames(directory = [], employeeNamesList = []) {
+  const seen = new Set();
+  const names = [];
+  const add = (name) => {
+    const clean = String(name || '').trim();
+    const key = clean.toLowerCase();
+    if (!clean || seen.has(key)) return;
+    seen.add(key);
+    names.push(clean);
+  };
+
+  directoryList(directory).forEach((record) => {
+    if (!isSelectable(record)) return;
+    if (!isQcStaff(record)) return;
+    add(record.name);
+  });
+
+  // Object entries in the legacy name list may still carry a designation.
+  (Array.isArray(employeeNamesList) ? employeeNamesList : []).forEach((entry) => {
+    if (entry && typeof entry === 'object' && !Array.isArray(entry) && isQcStaff(entry)) {
+      add(entry.name);
+    }
+  });
+
+  return names.sort((a, b) => a.localeCompare(b));
+}

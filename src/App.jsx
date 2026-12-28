@@ -13,6 +13,7 @@ import Salary from './pages/Salary';
 import Payroll from './pages/Payroll';
 import SmartAttendance from './pages/SmartAttendance';
 import AttendanceExport from './pages/AttendanceExport';
+import AttendanceTabs from './pages/AttendanceTabs';
 import AuthScreen from './pages/AuthScreen';
 import DataModule from './components/DataModule';
 import Settings from './pages/Settings';
@@ -25,6 +26,16 @@ import ProtectedRoute, { AuthLoadingScreen } from './components/ProtectedRoute';
 import AdminProtectedRoute, { clearAdminSession } from './components/AdminProtectedRoute';
 import { LOGIN_ENTRY_KEY, LOGIN_ENTRY_ADMIN } from './context/AuthContext';
 import { navigableTargets } from './config/menuConfig';
+import {
+  HOME_PATH, IDLE_RETURN_MS, consumeSignedIn, landingPathForSession, shouldReturnFromIdle,
+} from './config/sessionLanding';
+
+/**
+ * The interaction events that count as "still here". The same set the session's own
+ * inactivity timer watches in AuthContext, so "active" means one thing in the app.
+ * Passive, so a scroll can never be blocked by the listener.
+ */
+const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'click', 'keydown', 'scroll', 'touchstart'];
 
 // ---- ROBIUL GARMENTS ERP (Phase 1) ---------------------------------------
 // Everything below is additive. The legacy menu, the login pages, the admin
@@ -130,10 +141,24 @@ export function landingPathFor(_permissions, elevated, adminEntry = isAdminEntry
 }
 
 /**
- * Sends every non-admin session to the Overview page. Mounted once above the routes so
- * it also covers a deep link like /sewing/daily-production being opened directly: the
- * rule is "general users and managers always land on Overview first", not "only on
- * sign-in". Admin sessions are left alone so they keep their own landing route.
+ * Where a session lands, and when an idle visitor is brought back.
+ *
+ * Two rules, and the difference between them is the whole point (see
+ * `config/sessionLanding.js`):
+ *
+ *   1. SIGN-IN  -> always the dashboard, whatever URL the address bar held before
+ *                  the sign-in. The sign-in screens record the moment with
+ *                  `markSignedIn`, and that marker is consumed here exactly once.
+ *   2. RELOAD   -> the page the visitor was on. A refresh is not a sign-in, so
+ *                  nothing redirects them back to the dashboard.
+ *
+ * It also owns the IDLE RETURN: after `IDLE_RETURN_MS` with no interaction on a
+ * sub-page, the visitor is brought back to the dashboard. The session's own timeout
+ * (AuthContext) still ends the session at its own deadline; this only decides where
+ * they land, so an idle tab never sits on an abandoned sub-page.
+ *
+ * Admin-entry sessions keep their own landing route (ProductionRoute /
+ * AdminProtectedRoute), so `home` is '/' for a standard-entry session only.
  */
 function DefaultLanding() {
   const { user } = useAuth();
@@ -142,37 +167,59 @@ function DefaultLanding() {
   const { elevated } = useAdminAccess();
   const navigate = useNavigate();
   const location = useLocation();
-  // A single-shot flag: it is raised when a signed-in user first appears and is cleared
-  // again the moment it has been acted on. It used to stay true for the rest of the
-  // session, so every later `location.pathname` change (i.e. every sidebar sub-button
-  // click) still passed the guard below and was immediately navigated back to '/'. The
-  // visitor therefore saw the URL change and the page snap straight back to the Dashboard.
-  const justLoggedIn = useRef(false);
-  const wasLoggedIn = useRef(false);
+  // Reset per sign-in, so returning to the app after a sign-out goes home again.
+  const signedInPending = useRef(false);
 
+  // The sign-in moment. Consumed once, which is what makes a later reload keep the
+  // current page instead of bouncing to the dashboard.
   useEffect(() => {
-    if (user && !wasLoggedIn.current) justLoggedIn.current = true;
     if (!user) {
-      wasLoggedIn.current = false;
-      justLoggedIn.current = false;
+      signedInPending.current = false;
+      return;
     }
+    if (signedInPending.current) return;
+    signedInPending.current = consumeSignedIn();
   }, [user]);
 
   useEffect(() => {
     if (!user) return;
     // An admin-entry session is left to ProductionRoute / AdminProtectedRoute, which own the
     // jump into the admin area. A standard-entry session — even one whose account holds
-    // admin rights — is treated like any other and settled onto its dashboard here.
+    // admin rights — is settled onto its dashboard here.
     const home = landingPathFor(null, elevated);
-    if (home !== '/') return;
-    // Only the landing-after-login transition, or the very first render of a session
-    // that was restored by a page reload. Ordinary in-app navigation is left alone.
-    const isLandingMoment = justLoggedIn.current || !wasLoggedIn.current;
-    if (!isLandingMoment) return;
-    // Consume the one-shot: from now on this effect only tracks the pathname.
-    justLoggedIn.current = false;
-    if (location.pathname !== home) navigate(home, { replace: true });
-    wasLoggedIn.current = true;
+    if (home !== HOME_PATH) return;
+    const justSignedIn = signedInPending.current;
+    // The marker is one-shot: from now on this effect only reacts to the idle timer.
+    signedInPending.current = false;
+    const target = landingPathForSession(location.pathname, home, justSignedIn);
+    if (target) navigate(target, { replace: true });
+  }, [user, elevated, location.pathname, navigate]);
+
+  // ---- Idle return ----
+  // Same activity events the session timer watches. Any of them restarts the window;
+  // when it runs out on a sub-page the visitor is sent back to the dashboard. The
+  // effect is keyed on the path so a navigation itself restarts the window.
+  useEffect(() => {
+    if (!user) return undefined;
+    const home = landingPathFor(null, elevated);
+    if (home !== HOME_PATH) return undefined;
+    if (!shouldReturnFromIdle(location.pathname, home)) return undefined;
+
+    let timer = 0;
+    const restart = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        // Re-check on fire: the visitor may have moved on while the timer ran.
+        if (window.location.pathname !== home) navigate(home, { replace: true });
+      }, IDLE_RETURN_MS);
+    };
+
+    restart();
+    ACTIVITY_EVENTS.forEach((name) => window.addEventListener(name, restart, { passive: true }));
+    return () => {
+      window.clearTimeout(timer);
+      ACTIVITY_EVENTS.forEach((name) => window.removeEventListener(name, restart));
+    };
   }, [user, elevated, location.pathname, navigate]);
 
   return null;
@@ -274,6 +321,12 @@ function AppShell() {
                 <Route path="/salary" element={<ProductionRoute><Salary /></ProductionRoute>} />
                 <Route path="/payroll" element={<ProductionRoute><Payroll /></ProductionRoute>} />
                 <Route path="/attendance-sheet" element={<ProductionRoute><SmartAttendance /></ProductionRoute>} />
+                {/* ATTENDANCE — the main link points straight at the unified page that
+                    lives at the menu item's route (`/attendance/daily-attendance`, built by
+                    navigableTargets from the ONE Attendance entry). This alias makes the
+                    plain `/attendance` URL open the same page, so a typed URL or a bookmark
+                    lands on the tabbed screen instead of the catch-all. */}
+                <Route path="/attendance" element={<ProductionRoute><AttendanceTabs /></ProductionRoute>} />
                 {/* The Excel register is reachable both from the Attendance sub-menu
                     (`/attendance/monthly-export`, generated from the menu config below) and
                     from this short alias, so an old bookmark or a deep link still opens it
@@ -301,6 +354,8 @@ function AppShell() {
                   <Route path="employee-management" element={<EmployeeManagement />} />
                   <Route path="approvals" element={<AdminDashboard />} />
                 </Route>
+                <Route path="/qc/qc-check" element={<ProductionRoute><Navigate to="/quality-control/qc-check" replace /></ProductionRoute>} />
+                <Route path="/qc/qc-defects" element={<ProductionRoute><Navigate to="/quality-control/defect-tracking" replace /></ProductionRoute>} />
                 {/* One route per menu entry, generated from the same config the sidebar renders, so a
                     path can never exist in the drawer but be missing from the router (that
                     mismatch was what sent a sub-button click to the catch-all and back to

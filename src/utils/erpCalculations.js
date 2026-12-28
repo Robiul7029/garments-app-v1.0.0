@@ -150,16 +150,16 @@ export function summariseEndLineQc(rows = []) {
 // ---- Inventory -------------------------------------------------------------
 
 /**
- * Current stock from the ledger. Stock is never stored as a mutable counter on
- * the item — it is always the sum of movements, so the ledger and the on-hand
- * figure can never disagree.
+ * Current stock from the ledger plus an optional legacy opening balance.
+ * Clamp only the final total so the result does not depend on query ordering.
  */
-export function stockFromLedger(entries = []) {
+export function stockFromLedger(entries = [], openingQty = 0) {
   const safe = Array.isArray(entries) ? entries : [];
-  return safe.reduce((balance, entry) => {
-    const next = balance + toNumber(entry.qtyIn) - toNumber(entry.qtyOut);
-    return next < 0 ? 0 : next;
-  }, 0);
+  const delta = safe.reduce(
+    (balance, entry) => balance + toNumber(entry.qtyIn) - toNumber(entry.qtyOut),
+    toNumber(openingQty),
+  );
+  return Math.max(0, delta);
 }
 
 /** Low-stock level for an item, driven by its own reorder thresholds. */

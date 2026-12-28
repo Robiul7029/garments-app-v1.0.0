@@ -15,14 +15,11 @@ import { MODULE } from './erpRoles';
 /**
  * The sub-navigation tabs for the Cutting Department.
  *
- * Two views of one task: the form a cutting supervisor fills in for a lay, and the
- * report that reads the same records back. They are tabs rather than two sidebar
- * sub-items for the same reason Line Input & WIP is tabbed — recording a lay and
- * reading the cutting book are the same job, and splitting them across two drawer
- * entries made the drawer longer without making either screen easier to reach.
+ * The connected cutting workflow: daily entry, generated production report and
+ * the plan for tomorrow. The report and plan are computed from saved daily entries.
  *
- * Each tab is a real, shareable, refreshable URL (`/erp/cutting`,
- * `/erp/cutting/report`) and the browser Back button moves between them.
+ * Each tab is a real, shareable, refreshable URL and the browser Back button
+ * moves between them.
  *
  * Each tab names its `component` rather than holding a JSX element: this file is a
  * plain `.js` module (it is the registry both the router and the sidebar read), so
@@ -31,19 +28,26 @@ import { MODULE } from './erpRoles';
 export const CUTTING_TABS = [
   {
     key: 'entry',
-    label: 'Cutting Entry',
+    label: 'Cutting Daily Entry',
     icon: '✂️',
-    description: 'Record one lay / table cut — the order auto-fills the buyer, style, colour, size range and PO quantity',
+    description: 'Record process-wise daily production and tomorrow’s target by order, style, colour and batch',
     // The module's own index route (`/erp/cutting`).
     index: true,
     component: CuttingEntry,
   },
   {
     key: 'report',
-    label: 'Cutting Report',
+    label: 'Daily Production Report',
     icon: '📄',
-    description: 'Cutting production report, KPI cards and the cut pieces available to feed a sewing line',
-    component: CuttingReport,
+    description: 'Process-wise production, ready quantity, approvals and print-ready factory report',
+    component: CuttingDailyReport,
+  },
+  {
+    key: 'tomorrow',
+    label: 'Tomorrow’s Cutting Plan',
+    icon: '🗓️',
+    description: 'Approved and submitted next-day cutting targets by order, style, model and colour',
+    component: CuttingPlanPanel,
   },
 ];
 
@@ -126,11 +130,11 @@ import LineInputTabs from '../pages/erp/lineInput/LineInputTabs';
 import LineInputEntry from '../pages/erp/lineInput/LineInputEntry';
 import WipBalance from '../pages/erp/lineInput/WipBalance';
 import InputVsOutput from '../pages/erp/lineInput/InputVsOutput';
-// The Cutting Department's own entry form and report, plus the tab host that
-// switches between them.
+// The Cutting Department's entry, generated report and tomorrow plan.
 import CuttingTabs from '../pages/erp/cutting/CuttingTabs';
 import CuttingEntry from '../pages/erp/cutting/CuttingEntry';
-import CuttingReport from '../pages/erp/cutting/CuttingReport';
+import CuttingDailyReport from '../pages/erp/cutting/CuttingDailyReport';
+import CuttingPlanPanel from '../pages/erp/cutting/CuttingPlanPanel';
 import TnaManagement from '../pages/erp/planning/TnaManagement';
 import OperatorPerformance from '../pages/erp/production/OperatorPerformance';
 // The line master. It is a sibling screen rather than a tab of Operator
@@ -174,6 +178,12 @@ export const ERP_MODULES = [
     accent: '#f59e0b',
     description: 'Purchase orders with delivery status and progress',
     reads: [MODULE.ORDERS, MODULE.PRODUCTION],
+    // NOT listed in the ERP drawer. The main-level "Order Management" entry in the
+    // legacy menu (menuConfig.js) already opens this exact tabbed screen, so listing
+    // it here too put a second, duplicate "Order Management" link under
+    // "ROBIUL GARMENTS ERP". The module, its three tabs and every /erp/orders route
+    // stay live — only the sidebar entry is suppressed (see ErpNavGroup).
+    hideInSidebar: true,
     tabs: ORDER_TABS,
     // The screen the tab host renders: header + tab bar + the active tab.
     component: OrderManagementTabs,
@@ -186,6 +196,11 @@ export const ERP_MODULES = [
     description: 'Time & Action calendar — milestones from order to shipment',
     component: TnaManagement,
     reads: [MODULE.PLANNING, MODULE.ORDERS],
+    // NOT listed in the ERP drawer, for the same reason as Order Management: the
+    // main-level "TNA Management" entry in menuConfig.js already opens this screen,
+    // so a second link under "ROBIUL GARMENTS ERP" was a duplicate. The route and
+    // the screen stay live — only the sidebar row is suppressed (see ErpNavGroup).
+    hideInSidebar: true,
   },
   {
     key: MODULE.QUALITY,
@@ -204,6 +219,12 @@ export const ERP_MODULES = [
     description: 'Operator output and individual efficiency against allowed minutes',
     component: OperatorPerformance,
     reads: [MODULE.OPERATOR_PERFORMANCE, MODULE.PRODUCTION],
+    // NOT listed in the ERP drawer, for the same reason as Order Management and
+    // TNA Management: the main-level "Operator Performance" entry in menuConfig.js
+    // already opens this exact screen, so a second link under "ROBIUL GARMENTS ERP"
+    // was a duplicate. The route and the screen stay live — only the sidebar row is
+    // suppressed (see ErpNavGroup).
+    hideInSidebar: true,
   },
   {
     // The `productionLines` master — the foreign key the hourly mirror, Line Shift
@@ -226,6 +247,12 @@ export const ERP_MODULES = [
     reads: [MODULE.PRODUCTION_CUTTING, MODULE.PRODUCTION, MODULE.ORDERS, MODULE.LINE_INPUT],
     tabs: CUTTING_TABS,
     component: CuttingTabs,
+    // NOT listed in the ERP drawer, for the same reason as the other duplicated
+    // modules: the main-level "Cutting Book" entry in menuConfig.js already opens
+    // this exact tabbed screen, so a second link under "ROBIUL GARMENTS ERP" was
+    // a duplicate. The module, its tabs and every /erp/cutting route stay live —
+    // only the sidebar row is suppressed (see ErpNavGroup).
+    hideInSidebar: true,
   },
   {
     // Line Input & WIP tracking — a TABBED module: one sidebar item whose tab bar
@@ -240,6 +267,13 @@ export const ERP_MODULES = [
     reads: [MODULE.LINE_INPUT, MODULE.PRODUCTION, MODULE.PACKING],
     tabs: LINE_INPUT_TABS,
     component: LineInputTabs,
+    // NOT listed in the ERP drawer, for the same reason as Order Management, TNA
+    // Management and Operator Performance: the main-level "Line Input & WIP" entry
+    // in menuConfig.js already opens this exact tabbed screen, so a second link
+    // under "ROBIUL GARMENTS ERP" was a duplicate. The module, its tabs and every
+    // /erp/line-input route stay live — only the sidebar row is suppressed (see
+    // ErpNavGroup).
+    hideInSidebar: true,
   },
   {
     key: MODULE.MANPOWER,
@@ -258,6 +292,12 @@ export const ERP_MODULES = [
     description: 'Live stock balance, minimum-stock alerts and the movement ledger',
     component: InventoryStock,
     reads: [MODULE.INVENTORY, MODULE.PRODUCTION],
+    // NOT listed in the ERP drawer, for the same reason as Order Management, TNA
+    // Management, Operator Performance and Line Input & WIP: the main-level
+    // "Inventory & Stock" entry in menuConfig.js already opens this exact screen,
+    // so a second link under "ROBIUL GARMENTS ERP" was a duplicate. The route and
+    // the screen stay live — only the sidebar row is suppressed (see ErpNavGroup).
+    hideInSidebar: true,
   },
   {
     key: MODULE.REPORTS,
@@ -267,6 +307,13 @@ export const ERP_MODULES = [
     description: 'Production, quality, order and stock reports with CSV export',
     component: ReportHub,
     reads: [MODULE.REPORTS, MODULE.PRODUCTION, MODULE.ORDERS, MODULE.INVENTORY],
+    // NOT listed in the ERP drawer, for the same reason as Order Management, TNA
+    // Management, Operator Performance, Line Input & WIP and Inventory & Stock:
+    // the main-level "Reports" entry in menuConfig.js already opens this exact
+    // screen, so a second link under "ROBIUL GARMENTS ERP" was a duplicate. The
+    // route and the screen stay live — only the sidebar row is suppressed (see
+    // ErpNavGroup).
+    hideInSidebar: true,
   },
   {
     key: MODULE.ALERTS,
@@ -276,6 +323,13 @@ export const ERP_MODULES = [
     description: 'Automated business-rule alerts',
     component: AlertCenter,
     reads: [],
+    // NOT listed in the ERP drawer, for the same reason as the other duplicated
+    // modules: the main-level "Alert Center" entry in menuConfig.js already opens
+    // this exact screen, so a second link under "ROBIUL GARMENTS ERP" was a
+    // duplicate. The route and the screen stay live — only the sidebar row is
+    // suppressed (see ErpNavGroup). The critical-alert badge keeps working on the
+    // main-level entry through ErpAlertWatcher / ErpAlertBadge.
+    hideInSidebar: true,
   },
   {
     key: MODULE.AUDIT,
@@ -314,6 +368,26 @@ export const PLANNED_MODULES = [
 
 /** Only the modules whose screen is actually implemented. */
 export const LIVE_ERP_MODULES = ERP_MODULES.filter((m) => Boolean(m.component));
+
+/**
+ * The modules that get a row under "ROBIUL GARMENTS ERP" in the drawer.
+ *
+ * Deliberately short: only a screen that has NO main-level entry of its own
+ * belongs here. Every other module (Quality Control, Manpower Management,
+ * Cutting Department, Line Input & WIP, Order Management, TNA, Operator
+ * Performance, Inventory, Reports, Alert Center) is reached from the top-level
+ * navigation, so a second row in this group was a duplicate.
+ *
+ * Filtering here rather than deleting the modules from `ERP_MODULES` keeps
+ * every route, screen and permission check exactly as it was — the sidebar is
+ * the only thing that changes.
+ */
+export const ERP_SIDEBAR_KEYS = [
+  // The Management Dashboard has no other top-level entry: the drawer's 🏠 button
+  // is the legacy production dashboard, not this one.
+  MODULE.DASHBOARD,
+  MODULE.AUDIT,
+];
 
 export function erpModulePath(key, tab) {
   const base = `/erp/${key}`;

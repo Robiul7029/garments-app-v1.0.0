@@ -1,8 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { subscribeCollection, getDocument, createDocument, updateDocument, deleteDocument } from '../services/erpRepository';
+import {
+  subscribeCollection, getDocument, createDocument, updateDocument, deleteDocument,
+  saveCuttingDailyReport as saveCuttingDailyReportRecord,
+  decideCuttingDailyReport as decideCuttingDailyReportRecord,
+} from '../services/erpRepository';
 import { audit } from '../services/auditService';
 import { usePermissions } from './PermissionContext';
-import { ACTION } from '../config/erpRoles';
+import { ACTION, MODULE } from '../config/erpRoles';
 import { C } from '../config/erpSchema';
 
 /**
@@ -48,7 +52,9 @@ export function ErpDataProvider({ children }) {
    * Live subscription to a collection. Safe to call from a screen's effect; the
    * subscription is torn down when the component unmounts or the query changes.
    */
-  const subscribe = useCallback((collectionKey, { collection, where, orderBy, pageSize = 100 } = {}) => {
+  const subscribe = useCallback((collectionKey, {
+    collection, where, orderBy, pageSize = 100, categorize = false,
+  } = {}) => {
     if (!collection) return () => { };
     setStatus((s) => ({ ...s, [collectionKey]: 'loading' }));
     setErrors((s) => ({ ...s, [collectionKey]: '' }));
@@ -57,6 +63,7 @@ export function ErpDataProvider({ children }) {
       where,
       orderBy,
       pageSize,
+      categorize,
       onChange: (rows) => {
         setCache((c) => ({ ...c, [collectionKey]: rows }));
         setStatus((s) => ({ ...s, [collectionKey]: 'ready' }));
@@ -84,9 +91,8 @@ export function ErpDataProvider({ children }) {
    */
   /**
    * `categorize: true` files the row under its module's category
-   * (`appData/production/cuttingEntries/…`) instead of the shared root. Screens for the
-   * Daily Production area pass it; every other screen keeps the root path it has always
-   * used, so this is opt-in and cannot move a collection by accident.
+   * (`appData/production/cuttingEntries/…`) instead of the shared root. It is opt-in
+   * so existing collection paths do not move by accident.
    */
   const save = useCallback(async (collection, values, { id, module, categorize = false } = {}) => {
     const action = id ? ACTION.EDIT : ACTION.CREATE;
@@ -108,17 +114,34 @@ export function ErpDataProvider({ children }) {
     }
   }, [permissions]);
 
-  const remove = useCallback(async (collection, id, { module, label, categorize = false } = {}) => {
+  const remove = useCallback(async (
+    collection,
+    id,
+    { module, label, categorize = false, ignoreMissing = false, cacheKey = '' } = {},
+  ) => {
     if (!permissions.can(module, ACTION.DELETE)) {
       return { ok: false, error: 'You do not have permission to delete records here.' };
     }
     const ctx = { actor: permissions.actorName, actorUid: permissions.uid, module, categorize };
+    const removeCachedRow = () => {
+      if (!cacheKey) return;
+      setCache((current) => {
+        const rows = current[cacheKey];
+        if (!Array.isArray(rows)) return current;
+        return { ...current, [cacheKey]: rows.filter((row) => String(row.id) !== String(id)) };
+      });
+    };
     try {
       const before = await getDocument(collection, id, { categorize });
       await deleteDocument(collection, id, ctx);
       await audit.deleted(ctx, collection, before || { id, label });
+      removeCachedRow();
       return { ok: true };
     } catch (error) {
+      if (ignoreMissing && error.code === 'not-found') {
+        removeCachedRow();
+        return { ok: true, deleted: false };
+      }
       return { ok: false, error: error.message || 'Could not delete this record.' };
     }
   }, [permissions]);
@@ -137,10 +160,71 @@ export function ErpDataProvider({ children }) {
     return result;
   }, [permissions, save]);
 
+  const saveCuttingDailyReport = useCallback(async (
+    id,
+    values,
+    { createOnly = false, expectedStatus = '', authorizedRevision = false } = {},
+  ) => {
+    const action = createOnly
+      ? (authorizedRevision ? ACTION.APPROVE : ACTION.CREATE)
+      : ACTION.EDIT;
+    if (!permissions.can(MODULE.PRODUCTION_CUTTING, action)) {
+      return { ok: false, error: 'You do not have permission to save this cutting report.' };
+    }
+    const ctx = {
+      actor: permissions.actorName,
+      actorUid: permissions.uid,
+      module: MODULE.PRODUCTION_CUTTING,
+    };
+    try {
+      const before = createOnly
+        ? null
+        : await getDocument(C.CUTTING_DAILY_REPORTS, id);
+      const row = await saveCuttingDailyReportRecord(id, values, {
+        actor: ctx.actor,
+        createOnly,
+        expectedStatus,
+      });
+      await (before
+        ? audit.updated(ctx, C.CUTTING_DAILY_REPORTS, before, row)
+        : audit.created(ctx, C.CUTTING_DAILY_REPORTS, row));
+      return { ok: true, row };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not save this cutting report.', errors: error.errors };
+    }
+  }, [permissions]);
+
+  const decideCuttingDailyReport = useCallback(async (id, decision, reason = '') => {
+    if (!permissions.can(MODULE.PRODUCTION_CUTTING, ACTION.APPROVE)) {
+      return { ok: false, error: 'You do not have permission to approve cutting reports.' };
+    }
+    const ctx = {
+      actor: permissions.actorName,
+      actorUid: permissions.uid,
+      module: MODULE.PRODUCTION_CUTTING,
+    };
+    try {
+      const result = await decideCuttingDailyReportRecord(id, decision, {
+        actor: ctx.actor,
+        actorUid: ctx.actorUid,
+        reason,
+      });
+      const fn = decision === 'Approved' ? audit.approved : audit.rejected;
+      await fn(ctx, C.CUTTING_DAILY_REPORTS, result);
+      return { ok: true, row: result };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not update the cutting report approval.' };
+    }
+  }, [permissions]);
+
   const value = useMemo(() => ({
     subscribe, rows, isLoading, errorFor, loadOne, save, remove, decide,
+    saveCuttingDailyReport, decideCuttingDailyReport,
     cache, status,
-  }), [subscribe, rows, isLoading, errorFor, loadOne, save, remove, decide, cache, status]);
+  }), [
+    subscribe, rows, isLoading, errorFor, loadOne, save, remove, decide,
+    saveCuttingDailyReport, decideCuttingDailyReport, cache, status,
+  ]);
 
   return <ErpDataContext.Provider value={value}>{children}</ErpDataContext.Provider>;
 }
@@ -161,6 +245,8 @@ export function useErpData() {
       save: async () => ({ ok: false, error: 'Not connected.' }),
       remove: async () => ({ ok: false, error: 'Not connected.' }),
       decide: async () => ({ ok: false, error: 'Not connected.' }),
+      saveCuttingDailyReport: async () => ({ ok: false, error: 'Not connected.' }),
+      decideCuttingDailyReport: async () => ({ ok: false, error: 'Not connected.' }),
       cache: {}, status: {},
     };
   }

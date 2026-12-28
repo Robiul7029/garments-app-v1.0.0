@@ -2,7 +2,7 @@
  * ROBIUL GARMENTS ERP — Daily Production Form definition.
  *
  * This file is the single description of the paper form the factory fills in every
- * day ("Robiul Garments ERP Daily Production Form"). The entry modal, the
+ * day ("ART BOUTIQUE SRL ERP Daily Production Form"). The entry modal, the
  * read-only full-sheet modal and the Excel export are all generated from it, so a
  * time slot can never appear on screen but be missing from the downloaded sheet.
  *
@@ -83,8 +83,8 @@ export const ORDER_DETAIL_FIELDS = [
   // The day's own production facts — still typed on the floor.
   { name: 'date', label: 'Production Date', type: 'date', required: true, legacy: true, autoNote: true },
   { name: 'department', label: 'Department', type: 'department-select', legacy: true },
-  { name: 'process', label: 'Operation / Process', type: 'text', legacy: true },
-  { name: 'employee', label: 'Line / Employee', type: 'employee-select', legacy: true },
+  { name: 'process', label: 'Operation / Process', type: 'process-select', legacy: true },
+  { name: 'employee', label: 'Employee', type: 'employee-select', legacy: true },
   { name: 'working_hours', label: 'Working Hours', type: 'number', autoNote: true },
   { name: 'manpower', label: 'Manpower', type: 'number' },
   // Daily Target is DERIVED — with several processes it is the sum of their own
@@ -94,22 +94,31 @@ export const ORDER_DETAIL_FIELDS = [
   { name: 'daily_target', label: 'Daily Target', type: 'number', autoNote: true, computed: true },
 ];
 
+/**
+ * The one label the unselected Operation field shows, everywhere it is rendered.
+ * A single constant so the form, the modal and the printed sheet cannot drift into
+ * "Select process…" / "Operation…" spellings of the same empty state.
+ */
+export const SELECT_PROCESS_LABEL = 'Select Process';
+
 /** Common colours, offered as one-tap suggestions on the Daily Production form. */
 export const COLOR_SUGGESTIONS = [
-  'Navy', 'Black', 'White', 'Red', 'Grey Melange', 'Charcoal',
-  'Maroon', 'Olive', 'Beige', 'Sky Blue', 'Bottle Green', 'Mustard',
+  '01', '16', '33', '40', '42', '44', '70', '72', '76', '83',
 ];
 
 /** The standard size ladder, offered as one-tap suggestions. */
 export const SIZE_PRESETS = [
-  'XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL', '6XL',
+  '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34',
+  '35', '36', '37', '38', '40', '42', '44', '46', '48', '50', '52', '54',
+  '56', '58', '60', '62', '64', '90', '92', '94', '96', '98', '100', '102',
+  '104', '106', '110', '114', '118',
 ];
 
 /** Section 1's heading on the form and in the export. */
 export const PRODUCTION_DETAILS_TITLE = 'Production Details';
 
 /** Smooth-computing labels for the modal legend and the export header. */
-export const FORM_TITLE = 'Robiul Garments ERP Daily Production Form';
+export const FORM_TITLE = 'ART BOUTIQUE SRL ERP Daily Production Form';
 export const FORM_SUBTITLE = 'Daily Production';
 
 // ---- Helper accessors ------------------------------------------------------
@@ -293,4 +302,67 @@ export function emptyHourly() {
     hourly[slot] = { target: '', actual: '', defect: '', remarks: '' };
   });
   return hourly;
+}
+
+// ---- Employee roster -------------------------------------------------------
+
+/**
+ * The COMPLETE employee list a production form offers, as picker options.
+ *
+ * The roster lives in two collections and neither is guaranteed to be filled on
+ * its own: `employee-directory` is the ID'd master maintained in Manpower
+ * Management, `employees` is the plain name list the rest of the app reads. A
+ * deployment write seeds the second from the first, but a cloud round-trip or a
+ * repair can leave them out of step — and reading only one of them is what made
+ * the Employee box show an empty or partial list.
+ *
+ * So both are merged, de-duplicated case-insensitively, dormant people (archived
+ * or inactive) are left out, and the result is sorted A→Z so the list is
+ * predictable to scan. A value already saved on the entry is always included, so
+ * opening an old row never silently blanks a name that has since left the roster.
+ *
+ * Returns `[{ value, label, hint }]` — the shape SearchableSelect consumes.
+ */
+export function employeeOptions(directory = [], nameList = [], currentValue = '') {
+  const seen = new Set();
+  const people = [];
+
+  /** Adds one person, remembering their Employee ID and department when known. */
+  function add(entry, extra = {}) {
+    // A directory row is an object; the legacy name list holds plain strings.
+    const clean = String(
+      entry && typeof entry === 'object' ? (entry.name || '') : (entry || ''),
+    ).trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    people.push({
+      name: clean,
+      employeeId: String(extra.employeeId || '').trim(),
+      department: String(extra.department || '').trim(),
+    });
+  }
+
+  (Array.isArray(directory) ? directory : []).forEach((record) => {
+    if (!record || typeof record !== 'object') return add(record);
+    if (record.archived) return;
+    if (String(record.status || '').toLowerCase() === 'inactive') return;
+    if (record.active === false) return;
+    add(record, { employeeId: record.employeeId || record.employee_id, department: record.department });
+  });
+
+  (Array.isArray(nameList) ? nameList : []).forEach((entry) => add(entry));
+  if (currentValue) add(currentValue);
+
+  people.sort((a, b) => a.name.localeCompare(b.name));
+
+  // The hint is what the search box filters against as well as the name, so typing
+  // an Employee ID ("EMP-007") or a department finds the person too — and it reads
+  // as useful context under the name in the list.
+  return people.map((person) => ({
+    value: person.name,
+    label: person.name,
+    hint: [person.employeeId, person.department].filter(Boolean).join(' · '),
+  }));
 }

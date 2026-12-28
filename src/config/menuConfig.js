@@ -81,7 +81,7 @@ export const menu = [
           { name: 'process', label: 'Operation / Process', type: 'process-select', dependsOn: 'department' },
           { name: 'quantity', label: 'Quantity', type: 'number' },
           { name: 'buyer', label: 'Buyer', type: 'buyer-select' },
-          { name: 'order_no', label: 'Order No', type: 'order-select' },
+          { name: 'order_no', label: 'Style No', type: 'order-select' },
           { name: 'item', label: 'Product / Item', type: 'text' },
           { name: 'color', label: 'Color', type: 'color-select' },
           { name: 'size_range', label: 'Size Range', type: 'text' },
@@ -110,10 +110,15 @@ export const menu = [
         ],
       },
       {
+        // The Sewing Department's door into the Quality Management module. It used
+        // to open the old four-column QC table (`variant: 'quality-control'`), which
+        // is why the drawer and the module showed two different screens for the same
+        // subject. The variant is now the module's own, so this entry, the Quality
+        // Control group and /erp/quality all open ONE screen.
         key: 'quality-control',
         label: 'Quality Control',
         icon: '🔍',
-        variant: 'quality-control',
+        variant: 'quality-management',
         userCanAdd: false,
         downloadable: true,
         fields: [
@@ -155,35 +160,36 @@ export const menu = [
     items: [
       {
         key: 'cutting-plan',
-        label: 'Cutting Plan',
+        label: 'Cutting Management',
         icon: '🗂️',
-        variant: 'table',
+        variant: 'cutting-management',
         userCanAdd: false,
-        downloadable: true,
-        fields: [
-          { name: 'style', label: 'Style', type: 'style-select' },
-          { name: 'start_date', label: 'Cutting Start Date', type: 'date' },
-          { name: 'colors', label: 'No. of Colors', type: 'number' },
-          { name: 'daily_qty', label: 'Qty to Cut Per Day', type: 'number' },
-          { name: 'note', label: 'Cutting Layout Note / Image Link', type: 'text' },
-        ],
-      },
-      {
-        key: 'cutting-production',
-        label: 'Cutting Production',
-        icon: '🧵',
-        variant: 'table',
-        userCanAdd: true,
-        downloadable: true,
-        autoTarget: true,
-        shortfallReason: true,
-        fields: [
-          { name: 'date', label: 'Date', type: 'date' },
-          { name: 'employee', label: 'Employee Name', type: 'employee-select' },
-          { name: 'style', label: 'Style', type: 'style-select' },
-          { name: 'color', label: 'Color', type: 'color-select' },
-          { name: 'lay_qty', label: 'No. of Lay', type: 'number' },
-          { name: 'quantity', label: 'Cut Quantity', type: 'number' },
+        downloadable: false,
+        children: [
+          {
+            key: 'cutting-daily-entry',
+            label: 'Cutting Daily Entry',
+            icon: '✂️',
+            variant: 'cutting-tabs',
+            initialTab: 'entry',
+            sidebarHidden: true,
+          },
+          {
+            key: 'cutting-daily-report',
+            label: 'Daily Production Report',
+            icon: '📄',
+            variant: 'cutting-tabs',
+            initialTab: 'report',
+            sidebarHidden: true,
+          },
+          {
+            key: 'tomorrow-cutting-plan',
+            label: "Tomorrow's Cutting Plan",
+            icon: '🗓️',
+            variant: 'cutting-tabs',
+            initialTab: 'tomorrow',
+            sidebarHidden: true,
+          },
         ],
       },
       {
@@ -191,22 +197,18 @@ export const menu = [
         label: 'Fabric / Material',
         icon: '🧶',
         variant: 'table',
-        userCanAdd: false,
+        userCanAdd: true,
         downloadable: true,
+        // Balance Qty is never typed: it is Received − Issued, computed on every
+        // render and on export, so the stock figure can never disagree with the
+        // two quantities it is made of. See `computeRow` in DataModule.jsx.
+        balanceCalc: { received: 'received_qty', issued: 'issued_qty' },
         fields: [
           { name: 'fabric', label: 'Fabric Name', type: 'text' },
           { name: 'lot_no', label: 'Lot No', type: 'text' },
           { name: 'received_qty', label: 'Received Qty', type: 'number' },
           { name: 'issued_qty', label: 'Issued Qty', type: 'number' },
         ],
-      },
-      {
-        key: 'cutting-report',
-        label: 'Cutting Report',
-        icon: '📄',
-        variant: 'cutting-report',
-        source: 'cutting-production',
-        downloadable: true,
       },
     ],
   },
@@ -216,12 +218,18 @@ export const menu = [
     label: 'Attendance',
     icon: '🧑‍🤝‍🧑',
     accent: '#a78bfa',
+    // ONE sidebar entry. The page itself carries a horizontal tab bar (Daily Attendance,
+    // Present / Absent, Late, Leave, Monthly Attendance Export) — see pages/AttendanceTabs.jsx.
+    // The sub-items below are kept as route definitions so an old bookmark to
+    // /attendance/<key> still resolves; `sidebarHidden` keeps them out of the drawer, so the
+    // user expands no group to switch tabs. Attendance Report is no longer here at all: it
+    // moved to the Reports section.
     items: [
       {
         key: 'daily-attendance',
         label: 'Daily Attendance',
         icon: '📅',
-        variant: 'attendance',
+        variant: 'attendance-tabs',
         userCanAdd: false,
         downloadable: true,
         fields: [
@@ -237,6 +245,7 @@ export const menu = [
         variant: 'present-absent',
         source: 'daily-attendance',
         downloadable: false,
+        sidebarHidden: true,
       },
       // The "Monthly Metrics" entry that used to sit here has been removed: the monthly
       // metrics are already rendered inside the Present / Absent view above, so a second
@@ -248,6 +257,7 @@ export const menu = [
         variant: 'table',
         userCanAdd: false,
         downloadable: true,
+        sidebarHidden: true,
         fields: [
           { name: 'name', label: 'Name', type: 'text' },
           { name: 'scheduled_time', label: 'Scheduled Time', type: 'text' },
@@ -264,6 +274,7 @@ export const menu = [
         // manual entry form on this page.
         userCanAdd: false,
         downloadable: true,
+        sidebarHidden: true,
         fields: [
           { name: 'employee', label: 'Employee Name', type: 'employee-select' },
           { name: 'leave_type', label: 'Leave Type', type: 'select', options: ['Sick', 'Casual', 'Earned', 'Emergency'] },
@@ -272,14 +283,7 @@ export const menu = [
           { name: 'comment', label: 'Comment', type: 'textarea' },
         ],
       },
-      {
-        key: 'attendance-report',
-        label: 'Attendance Report',
-        icon: '📊',
-        variant: 'report',
-        source: 'daily-attendance',
-        downloadable: true,
-      },
+      // Attendance Report is NOT here any more — it lives under Reports, below.
       {
         // The Excel register lives in its own page (pages/AttendanceExport.jsx), so it
         // carries a dedicated variant instead of the generic table renderer. Its key must
@@ -289,6 +293,7 @@ export const menu = [
         icon: '📈',
         variant: 'attendance-export',
         downloadable: false,
+        sidebarHidden: true,
       },
     ],
   },
@@ -310,18 +315,28 @@ export const menu = [
         key: 'finishing-production',
         label: 'Finishing Production',
         icon: '🪡',
-        variant: 'table',
+        variant: 'finishing-production',
         userCanAdd: true,
         downloadable: true,
-        autoTarget: true,
-        lockedDepartment: 'Finishing',
         fields: [
           { name: 'date', label: 'Date', type: 'date' },
-          { name: 'employee', label: 'Employee Name', type: 'employee-select' },
           { name: 'style', label: 'Style', type: 'style-select' },
-          { name: 'department', label: 'Department', type: 'locked-department' },
-          { name: 'process', label: 'Process', type: 'process-select', dependsOn: 'department' },
-          { name: 'quantity', label: 'Quantity', type: 'number' },
+          { name: 'order_no', label: 'Order No', type: 'text', computed: true },
+          { name: 'po_no', label: 'PO Number', type: 'text', computed: true },
+          { name: 'buyer', label: 'Buyer', type: 'text', computed: true },
+          { name: 'color', label: 'Color', type: 'text', computed: true },
+          { name: 'po_qty', label: 'PO Qty', type: 'number', computed: true },
+          { name: 'floor', label: 'Floor', type: 'text' },
+          { name: 'line', label: 'Line', type: 'text' },
+          { name: 'table', label: 'Table', type: 'text' },
+          { name: 'trimmed_qty', label: 'Trimmed / Checked Qty', type: 'number' },
+          { name: 'ironed_qty', label: 'Ironed / Pressed Qty', type: 'number' },
+          { name: 'packed_qty', label: 'Packed / Final Qty', type: 'number' },
+          { name: 'alter_qty', label: 'Alter Qty', type: 'number' },
+          { name: 'reject_qty', label: 'Reject Qty', type: 'number' },
+          { name: 'manpower', label: 'Manpower', type: 'number' },
+          { name: 'hours', label: 'Hours', type: 'number' },
+          { name: 'remarks', label: 'Remarks', type: 'textarea' },
         ],
       },
       {
@@ -329,13 +344,19 @@ export const menu = [
         label: 'Quality Check',
         icon: '🔎',
         variant: 'table',
-        userCanAdd: false,
+        userCanAdd: true,
         downloadable: true,
+        // The target is NOT typed: it is resolved from the master order and the
+        // style's process sheet (see config/qualityCheckLink.js), so the check
+        // and the production screens can never disagree on the target.
+        linkedTarget: true,
         diffCalc: { target: 'target', actual: 'checked' },
         fields: [
           { name: 'date', label: 'Date', type: 'date' },
+          { name: 'style', label: 'Style', type: 'style-select' },
+          { name: 'process', label: 'Process', type: 'style-process-select', dependsOn: 'style' },
           { name: 'hour_slot', label: 'Hour Slot', type: 'text' },
-          { name: 'target', label: 'Target (pcs/hr)', type: 'number' },
+          { name: 'target', label: 'Target (pcs/hr)', type: 'number', computed: true },
           { name: 'checked', label: 'Checked Qty', type: 'number' },
           { name: 'altered', label: 'Altered Qty', type: 'number' },
           { name: 'final', label: 'Final Qty', type: 'number' },
@@ -363,41 +384,39 @@ export const menu = [
         key: 'washing-plan',
         label: 'Washing Plan',
         icon: '🗒️',
-        variant: 'table',
+        variant: 'washing-plan-tabs',
         userCanAdd: false,
         downloadable: true,
         fields: [
-          { name: 'style', label: 'Style', type: 'style-select' },
-          { name: 'washable', label: 'Washable?', type: 'select', options: ['Yes', 'No'] },
-          { name: 'ready_qty', label: 'Ready to Send Qty', type: 'number' },
-          { name: 'pending_qty', label: 'Pending (not back from wash)', type: 'number' },
+          { name: 'order_no', label: 'Style No', type: 'order-select' },
+          { name: 'date', label: 'Date', type: 'date' },
+          { name: 'qty_sent', label: 'Quantity (pcs)', type: 'number' },
         ],
       },
       {
         key: 'send-to-washing',
         label: 'Send to Washing',
         icon: '📤',
-        variant: 'table',
+        variant: 'washing-plan-tabs',
+        sidebarHidden: true,
         userCanAdd: false,
         downloadable: true,
         fields: [
+          { name: 'order_no', label: 'Style No', type: 'order-select' },
           { name: 'date', label: 'Date', type: 'date' },
-          { name: 'style', label: 'Style', type: 'style-select' },
-          { name: 'color', label: 'Color', type: 'color-select' },
-          { name: 'qty_sent', label: 'Qty Sent', type: 'number' },
+          { name: 'qty_sent', label: 'Quantity (pcs)', type: 'number' },
         ],
       },
       {
         key: 'received-from-washing',
         label: 'Received from Washing',
         icon: '📥',
-        variant: 'table',
+        variant: 'washing-plan-tabs',
+        sidebarHidden: true,
         userCanAdd: false,
         downloadable: true,
         fields: [
           { name: 'date', label: 'Date', type: 'date' },
-          { name: 'style', label: 'Style', type: 'style-select' },
-          { name: 'color', label: 'Color', type: 'color-select' },
           { name: 'qty_received', label: 'Qty Received', type: 'number' },
         ],
       },
@@ -405,22 +424,20 @@ export const menu = [
         key: 'washing-status',
         label: 'Washing Status',
         icon: '🚦',
-        variant: 'table',
+        variant: 'washing-plan-tabs',
+        sidebarHidden: true,
         userCanAdd: false,
         downloadable: true,
-        fields: [
-          { name: 'style', label: 'Style', type: 'style-select' },
-          { name: 'color', label: 'Color', type: 'color-select' },
-          { name: 'status', label: 'Status', type: 'select', options: ['Approved', 'Pending', 'In Process'] },
-        ],
+        fields: [],
       },
       {
         key: 'washing-report',
         label: 'Washing Report',
         icon: '📄',
-        variant: 'report',
-        source: 'washing-status',
+        variant: 'washing-plan-tabs',
+        sidebarHidden: true,
         downloadable: true,
+        fields: [],
       },
     ],
   },
@@ -633,7 +650,7 @@ export const menu = [
   },
 
   {
-    key: 'qc',
+    key: 'quality-control',
     label: 'Quality Control',
     icon: '🔍',
     accent: '#22d3ee',
@@ -642,7 +659,7 @@ export const menu = [
         key: 'qc-check',
         label: 'QC Check',
         icon: '🧪',
-        variant: 'table',
+        variant: 'quality-management',
         userCanAdd: true,
         downloadable: true,
         fields: [
@@ -655,10 +672,11 @@ export const menu = [
         ],
       },
       {
-        key: 'qc-defects',
+        key: 'defect-tracking',
         label: 'Defect Tracking',
         icon: '🐞',
-        variant: 'quality-control',
+        variant: 'quality-management',
+        sidebarHidden: true,
         userCanAdd: true,
         downloadable: true,
         fields: [
@@ -693,6 +711,194 @@ export const menu = [
           { name: 'status', label: 'Status', type: 'select', options: ['Pending', 'Approved', 'Rejected'] },
           { name: 'comment', label: 'Comment', type: 'textarea' },
         ],
+      },
+    ],
+  },
+
+  // ============================================================
+  // LINE INPUT & WIP — ONE main-level sidebar entry, three tabs on the page.
+  //
+  // It sits directly in the drawer (below Leave) and opens the SAME tabbed
+  // screen the ERP group used to link to: Line Input Entry, WIP & Balance and
+  // Input vs Output. That is why the ERP group no longer lists it
+  // (`hideInSidebar` in config/erpMenu.js) — one destination, one door.
+  //
+  // There is exactly one item here, so the drawer renders it as a plain button
+  // that goes straight to the screen. The tab keys are deliberately NOT declared
+  // as menu items, for the same reason as Order Management: the router builds a
+  // route per item, which would put the old standalone sub-menu URLs back.
+  // ============================================================
+  {
+    key: 'line-input',
+    label: 'Line Input & WIP',
+    icon: '🧺',
+    accent: '#22c55e',
+    items: [
+      {
+        key: 'line-input-wip',
+        label: 'Line Input & WIP',
+        icon: '🧺',
+        // Renders the tabbed screen: Line Input Entry / WIP & Balance /
+        // Input vs Output. See the variant branch in DataModule.jsx.
+        variant: 'line-input-wip-tabs',
+        userCanAdd: false,
+        downloadable: false,
+      },
+    ],
+  },
+
+  // ============================================================
+  // INVENTORY & STOCK — ONE main-level sidebar entry.
+  //
+  // It sits directly in the drawer (below Line Input & WIP) and opens the SAME
+  // inventory screen the ERP group used to link to. That is why the ERP group no
+  // longer lists it (`hideInSidebar` in config/erpMenu.js) — one destination, one door.
+  //
+  // There is exactly one item here, so the drawer renders it as a plain button that
+  // goes straight to the screen. The item carries no `fields`, so it is never
+  // rendered as a generic table — DataModule hands it to the inventory screen.
+  // ============================================================
+  {
+    key: 'inventory',
+    label: 'Inventory & Stock',
+    icon: '🏬',
+    accent: '#2dd4bf',
+    items: [
+      {
+        key: 'inventory-stock',
+        label: 'Inventory & Stock',
+        icon: '🏬',
+        // Live stock balance, minimum-stock alerts and the movement ledger.
+        // See the variant branch in DataModule.jsx.
+        variant: 'inventory-stock',
+        userCanAdd: false,
+        downloadable: false,
+      },
+    ],
+  },
+
+  // ============================================================
+  // REPORTS — one drawer entry holding the report screens.
+  //
+  // It sits directly in the drawer (below Inventory & Stock) and opens the
+  // report hub the ERP group used to link to. That is why the ERP group no
+  // longer lists it (`hideInSidebar` in config/erpMenu.js) — one destination,
+  // one door.
+  //
+  // Two items, so the drawer draws it as a group: the hub, and the Attendance
+  // Report, which was moved here from the Attendance sub-menu because it is a
+  // REPORT. Neither carries `fields`, so neither is rendered as a generic table.
+  // ============================================================
+  {
+    key: 'reports',
+    label: 'Reports',
+    icon: '📄',
+    accent: '#60a5fa',
+    items: [
+      {
+        key: 'report-hub',
+        label: 'Reports',
+        icon: '📄',
+        // Production, quality, order and stock reports with CSV export.
+        // See the variant branch in DataModule.jsx.
+        variant: 'report-hub',
+        userCanAdd: false,
+        downloadable: false,
+      },
+      {
+        // Moved here from the Attendance sub-menu: the attendance report is a REPORT, and it
+        // belongs with the other reports rather than as a sixth tab on the attendance screen.
+        // `variant: 'report'` is unchanged, so the screen itself is the same one as before.
+        // It has its own Reports route and its own branch in DataModule.
+        key: 'attendance-report',
+        label: 'Attendance Report',
+        icon: '📊',
+        variant: 'report',
+        source: 'daily-attendance',
+        downloadable: true,
+      },
+      {
+        // THE DAILY PRODUCTION & QUALITY EMAIL REPORT.
+        //
+        // One screen that reads every module (Cutting, Orders, Line Output,
+        // Quality, Finishing, Packing), shows the day as a management summary,
+        // and emails it — now, or automatically at a set time each day.
+        key: 'daily-production-report',
+        label: 'Daily Production & Quality Report',
+        icon: '📧',
+        variant: 'daily-report-mailer',
+        userCanAdd: false,
+        downloadable: false,
+      },
+      {
+        // The Quality module's ten reports. They used to be a tab inside the
+        // Quality Control screen; they are a REPORT, so they live with the other
+        // reports. `variant: 'quality-reports'` opens the same Quality Control
+        // screen on its reports view (see DataModule.jsx), so there is one
+        // implementation and no second copy of the report list.
+        key: 'quality-reports',
+        label: 'Quality Reports',
+        icon: '🔎',
+        variant: 'quality-reports',
+        userCanAdd: false,
+        downloadable: false,
+      },
+    ],
+  },
+
+  // ============================================================
+  // ALERT CENTER — ONE main-level sidebar entry.
+  //
+  // It sits directly in the drawer (below Reports) and opens the SAME alert
+  // screen the ERP group used to link to. That is why the ERP group no longer
+  // lists it (`hideInSidebar` in config/erpMenu.js) — one destination, one door.
+  //
+  // There is exactly one item here, so the drawer renders it as a plain button
+  // that goes straight to the screen. The item carries no `fields`, so it is
+  // never rendered as a generic table — DataModule hands it to the alert screen.
+  // ============================================================
+  {
+    key: 'alerts',
+    label: 'Alert Center',
+    icon: '🔔',
+    accent: '#f43f5e',
+    items: [
+      {
+        key: 'alert-center',
+        label: 'Alert Center',
+        icon: '🔔',
+        // Automated business-rule alerts. See the variant branch in
+        // DataModule.jsx.
+        variant: 'alert-center',
+        userCanAdd: false,
+        downloadable: false,
+      },
+    ],
+  },
+
+  // ============================================================
+  // AUDIT LOG — the LAST entry in the main menu.
+  //
+  // It used to live under the "ROBIUL GARMENTS ERP" group in the drawer. That
+  // group (and every row inside it) has been removed, so the audit trail is now
+  // a main-level entry like the others: one item, rendered as a plain button
+  // that opens the Audit Log screen. The ERP route (/erp/audit) and its
+  // permission check are unchanged — see the `audit-log` branch in DataModule.
+  // ============================================================
+  {
+    key: 'audit-log',
+    label: 'Audit Log',
+    icon: '🗂️',
+    accent: '#a78bfa',
+    items: [
+      {
+        key: 'audit-log',
+        label: 'Audit Log',
+        icon: '🗂️',
+        // Renders the audit trail: every change, with actor and before/after.
+        variant: 'audit-log',
+        userCanAdd: false,
+        downloadable: false,
       },
     ],
   },

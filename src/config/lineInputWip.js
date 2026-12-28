@@ -169,11 +169,13 @@ export function computeWip(totalInput, totalCompletedOutput) {
  * which day they are describing.
  */
 export function summariseWip(inputs = [], outputs = [], opts = {}) {
-  const { date = '', from = '', to = '', order_no = '', line_no = '' } = opts;
+  const { date = '', from = '', to = '', order_no = '', order_id = '', style = '', line_no = '' } = opts;
   const day = dayKeyOf(date);
   const fromKey = dayKeyOf(from);
   const toKey = dayKeyOf(to);
   const wantedOrder = String(order_no || '').trim().toLowerCase();
+  const wantedOrderId = String(order_id || '').trim();
+  const wantedStyle = String(style || '').trim().toLowerCase();
   const wantedLine = String(line_no || '').trim().toLowerCase();
 
   /** One place the date window is applied, so inputs and outputs are filtered alike. */
@@ -219,6 +221,9 @@ export function summariseWip(inputs = [], outputs = [], opts = {}) {
     const order = inputOrderOf(row);
     const line = inputLineOf(row);
     if (wantedOrder && order.toLowerCase() !== wantedOrder) return;
+    if (wantedOrderId && (row.orderId || row.order_id)
+      && String(row.orderId || row.order_id) !== wantedOrderId) return;
+    if (wantedStyle && String(row.style || row.styleNo || '').trim().toLowerCase() !== wantedStyle) return;
     if (wantedLine && line.toLowerCase() !== wantedLine) return;
     const group = ensureGroup({ order, style: row.style, line });
     const qty = inputQtyOf(row);
@@ -238,6 +243,9 @@ export function summariseWip(inputs = [], outputs = [], opts = {}) {
     const order = outputOrderOf(row);
     const line = outputLineOf(row);
     if (wantedOrder && order.toLowerCase() !== wantedOrder) return;
+    if (wantedOrderId && (row.orderId || row.order_id)
+      && String(row.orderId || row.order_id) !== wantedOrderId) return;
+    if (wantedStyle && String(row.style || row.styleNo || '').trim().toLowerCase() !== wantedStyle) return;
     if (wantedLine && line.toLowerCase() !== wantedLine) return;
     // An output row with neither order nor style cannot be attributed to an order,
     // so it would create a phantom group. It is dropped rather than shown as its

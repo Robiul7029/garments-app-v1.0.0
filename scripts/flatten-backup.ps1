@@ -26,8 +26,8 @@ foreach ($item in $top) {
 Write-Host "Verifying (file list + size of every file) ..."
 $src = @(Get-Tree $root $root | Where-Object { $_.Rel -notlike 'backup_before_flatten*' -and $_.Rel -notlike 'backup-run*' -and $_.Rel -ne 'scripts\flatten-backup.ps1' })
 $dst = @(Get-Tree $files $files)
-$srcNames = $src.Rel
-$dstNames = $dst.Rel
+$srcNames = @($src | ForEach-Object { $_.Rel })
+$dstNames = @($dst | ForEach-Object { $_.Rel })
 $missing = @($srcNames | Where-Object { $_ -notin $dstNames })
 $extra = @($dstNames | Where-Object { $_ -notin $srcNames })
 $sizeMismatch = @()
@@ -41,7 +41,9 @@ $report += "source files : $($src.Count)  ($([math]::Round((($src | Measure-Obje
 $report += "backup files : $($dst.Count)  ($([math]::Round((($dst | Measure-Object Len -Sum).Sum)/1MB,1)) MB)"
 $report += "missing      : $($missing.Count)"
 $report += "size mismatch: $($sizeMismatch.Count)"
+$report += "extra        : $($extra.Count)"
 $missing | Select-Object -First 20 | ForEach-Object { $report += "  MISSING: $_" }
+$extra | Select-Object -First 20 | ForEach-Object { $report += "  EXTRA: $_" }
 $sizeMismatch | Select-Object -First 20 | ForEach-Object { $report += "  SIZE DIFF: $_" }
 $report += "git bundle outer: $(git bundle create (Join-Path $backup 'outer-repo.bundle') --all 2>&1 | Out-String)"
 $report += "git bundle inner: $(git -C (Join-Path $root 'garments-full-app') bundle create (Join-Path $backup 'inner-repo.bundle') --all 2>&1 | Out-String)"

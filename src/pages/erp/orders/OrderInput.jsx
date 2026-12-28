@@ -21,9 +21,14 @@ import OrderInputPage from '../../OrderInputPage';
 export default function OrderInput() {
   return (
     <div className="erp-tab-embed">
+      {/* `item={null}` on purpose: the ERP tab bar directly above already names
+          this screen "Order Input", so the page's own heading printed the same
+          title a second time. OrderInputPage renders the heading only when an
+          item is supplied, so passing nothing leaves the tab bar as the single
+          title and the board starts at the top of the screen. */}
       <OrderInputPage
         category={{ key: MODULE.ORDERS, label: 'Order Management', icon: '📑' }}
-        item={{ key: 'order-input', label: 'Order Input', icon: '📝' }}
+        item={null}
       />
     </div>
   );

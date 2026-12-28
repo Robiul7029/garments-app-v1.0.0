@@ -41,6 +41,13 @@ export function useErpSources() {
     { key: 'orders', collection: C.ORDERS, pageSize: 200, needs: MODULE.ORDERS },
     { key: 'buyers', collection: C.BUYERS, pageSize: 200, needs: MODULE.ORDERS },
     { key: 'endLineQc', collection: C.END_LINE_QC, pageSize: 200, needs: MODULE.QUALITY },
+    // The other quality sectors, so the dashboard's sector cards show the same
+    // figures the Quality Control screen does. `categorize: true` matches how the
+    // Quality screen WRITES them (see useQualityAnalytics).
+    { key: 'inlineQc', collection: C.INLINE_QC, pageSize: 300, needs: MODULE.QUALITY, categorize: true },
+    { key: 'finalInspections', collection: C.FINAL_INSPECTIONS, pageSize: 200, needs: MODULE.QUALITY, categorize: true },
+    { key: 'defectCategories', collection: C.DEFECT_CATEGORIES, pageSize: 300, needs: MODULE.QUALITY, categorize: true },
+    { key: 'reworkJobs', collection: C.REWORK_JOBS, pageSize: 300, needs: MODULE.QUALITY, categorize: true },
     { key: 'items', collection: C.ITEMS, pageSize: 300, needs: MODULE.INVENTORY },
     { key: 'stock', collection: C.STOCK_LEDGER, pageSize: 500, needs: MODULE.INVENTORY },
     { key: 'stores', collection: C.STORES, pageSize: 50, needs: MODULE.INVENTORY },
@@ -107,8 +114,19 @@ export function useErpOverview(today) {
     () => (legacyData?.getData ? legacyData.getData(COLLECTIONS.ORDERS) : []),
     [legacyData],
   );
+  const finishingRows = useMemo(
+    () => (legacyData?.getData ? legacyData.getData('finishing-production') : []),
+    [legacyData],
+  );
   const buyers = erp.rows('buyers');
   const qcRows = erp.rows('endLineQc');
+  // The other quality sectors, for the dashboard's sector cards. They are the
+  // same collections the Quality Control screen reads, so the two screens show
+  // the same figures.
+  const inlineQcRows = erp.rows('inlineQc');
+  const finalQcRows = erp.rows('finalInspections');
+  const defectRows = erp.rows('defectCategories');
+  const reworkRows = erp.rows('reworkJobs');
   const items = erp.rows('items');
   const stockRows = erp.rows('stock');
   const alerts = erp.rows('alerts');
@@ -428,6 +446,20 @@ export function useErpOverview(today) {
     const minByItem = new Map();
     items.forEach((item) => minByItem.set(item.id, toNumber(item.minQty)));
     const balance = new Map();
+    const openingStoresByItem = new Map();
+    stockRows.forEach((entry) => {
+      if (entry?.type !== 'Opening' || !entry.itemId) return;
+      const storesForItem = openingStoresByItem.get(String(entry.itemId)) || [];
+      storesForItem.push(String(entry.storeId || ''));
+      openingStoresByItem.set(String(entry.itemId), storesForItem);
+    });
+    items.forEach((item) => {
+      const openingStores = openingStoresByItem.get(String(item.id)) || [];
+      const hasOpeningMovement = openingStores.some((storeId) => (
+        !item.storeId || !storeId || storeId === String(item.storeId)
+      ));
+      if (!hasOpeningMovement) balance.set(item.id, toNumber(item.openingQty));
+    });
     const sorted = [...stockRows].sort((a, b) => toDatePart(a.date).localeCompare(toDatePart(b.date)));
     return trend.days.map((day) => {
       sorted.forEach((entry) => {
@@ -461,6 +493,23 @@ export function useErpOverview(today) {
     warning: activeAlerts.filter((a) => a.severity === 'warning').length,
   }), [activeAlerts]);
 
+  // ---- The quality sectors, as one row set ---------------------------------
+  //
+  // The sector cards on the dashboard are the SAME component the Quality Control
+  // screen uses, so they are fed the same shape: every inspection row, tagged
+  // with its type, plus the rework jobs and the defect library.
+  const qualitySectorRows = useMemo(() => [
+    ...inlineQcRows.map((row) => ({ ...row, type: 'inline' })),
+    ...qcRows.map((row) => ({ ...row, type: 'endline' })),
+    ...finalQcRows.map((row) => ({ ...row, type: 'final' })),
+  ], [inlineQcRows, qcRows, finalQcRows]);
+
+  const qualitySectors = useMemo(() => ({
+    rows: qualitySectorRows,
+    rework: reworkRows,
+    defects: defectRows,
+  }), [qualitySectorRows, reworkRows, defectRows]);
+
   // The KPI grid reads one object, so a card never reaches into three sources.
   const kpiTrend = useMemo(() => ({
     ...trend,
@@ -471,9 +520,10 @@ export function useErpOverview(today) {
 
   return {
     canInventory,
-    lines, allProduction, dailyProduction, shifts, qcRows, items, stockRows,
+    lines, allProduction, dailyProduction, shifts, qcRows, items, stockRows, finishingRows,
+    orderMasters: orders,
     todayProduction: productionForTotals, totals, linePerformance, lineChartData, trend, kpiTrend,
-    manpower, quality, orderRows, orderStats, orderDonut, stock, topAlerts, alertSummary,
+    manpower, quality, qualitySectors, orderRows, orderStats, orderDonut, stock, topAlerts, alertSummary,
     liveCounts: {
       lines: lines.length,
       production: productionForTotals.length,

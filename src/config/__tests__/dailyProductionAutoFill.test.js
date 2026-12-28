@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { orderPrefill, splitValues, joinValues, DEFAULT_WORKING_HOURS } from '../orderWorkflow';
 import { buildDailyProductionRecord, COLOR_SUGGESTIONS, SIZE_PRESETS } from '../dailyProductionForm';
+import { SIZE_PRESETS as ORDER_SIZE_PRESETS } from '../orderWorkflow';
 
 /**
  * The Daily Production auto-fill and multi-process entry.
@@ -70,8 +71,14 @@ describe('auto-filling from the selected order', () => {
 
 describe('colour and size as multi-value fields', () => {
   it('offers colour and size suggestions', () => {
-    expect(COLOR_SUGGESTIONS).toContain('Navy');
-    expect(SIZE_PRESETS).toContain('M');
+    expect(COLOR_SUGGESTIONS).toEqual(['01', '16', '33', '40', '42', '44', '70', '72', '76', '83']);
+    expect(SIZE_PRESETS).toEqual([
+      '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34',
+      '35', '36', '37', '38', '40', '42', '44', '46', '48', '50', '52', '54',
+      '56', '58', '60', '62', '64', '90', '92', '94', '96', '98', '100', '102',
+      '104', '106', '110', '114', '118',
+    ]);
+    expect(ORDER_SIZE_PRESETS).toEqual(SIZE_PRESETS);
   });
 
   it('accepts a value typed by hand alongside the suggestions', () => {

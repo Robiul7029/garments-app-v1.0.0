@@ -1,0 +1,108 @@
+{
+  "body": {
+    "scrollHeight": 853,
+    "offsetHeight": 853
+  },
+  "html": 875,
+  "nodes": [
+    {
+      "sel": "body.print-single-worker",
+      "top": 21,
+      "height": 853,
+      "display": "block",
+      "position": "static",
+      "marginTop": "0px",
+      "marginBottom": "0px",
+      "padding": "0px",
+      "overflow": "visible"
+    },
+    {
+      "sel": "div.app-shell",
+      "top": 0,
+      "height": 0,
+      "display": "contents",
+      "position": "static",
+      "marginTop": "0px",
+      "marginBottom": "0px",
+      "padding": "0px",
+      "overflow": "visible"
+    },
+    {
+      "sel": "div.app-shell",
+      "top": 0,
+      "height": 0,
+      "display": "contents",
+      "position": "static",
+      "marginTop": "0px",
+      "marginBottom": "0px",
+      "padding": "0px",
+      "overflow": "visible"
+    },
+    {
+      "sel": "main.app-main",
+      "top": 0,
+      "height": 0,
+      "display": "contents",
+      "position": "static",
+      "marginTop": "0px",
+      "marginBottom": "0px",
+      "padding": "0px",
+      "overflow": "visible"
+    },
+    {
+      "sel": "div.module",
+      "top": 102,
+      "height": 773,
+      "display": "block",
+      "position": "static",
+      "marginTop": "0px",
+      "marginBottom": "0px",
+      "padding": "0px",
+      "overflow": "visible"
+    },
+    {
+      "sel": "div.attendance-modal-backdrop",
+      "top": 0,
+      "height": 0,
+      "display": "contents",
+      "position": "fixed",
+      "marginTop": "0px",
+      "marginBottom": "0px",
+      "padding": "20px",
+      "overflow": "visible"
+    },
+    {
+      "sel": "section.attendance-modal",
+      "top": 102,
+      "height": 773,
+      "display": "block",
+      "position": "static",
+      "marginTop": "0px",
+      "marginBottom": "0px",
+      "padding": "0px",
+      "overflow": "visible"
+    },
+    {
+      "sel": "section.attendance-print-sheet",
+      "top": 102,
+      "height": 742,
+      "display": "block",
+      "position": "static",
+      "marginTop": "0px",
+      "marginBottom": "0px",
+      "padding": "0px",
+      "overflow": "visible"
+    },
+    {
+      "sel": "section.attendance-print-sheet",
+      "top": 102,
+      "height": 742,
+      "display": "block",
+      "position": "static",
+      "marginTop": "0px",
+      "marginBottom": "0px",
+      "padding": "0px",
+      "overflow": "visible"
+    }
+  ]
+}

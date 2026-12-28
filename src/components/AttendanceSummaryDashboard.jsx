@@ -5,6 +5,47 @@ import {
   subscribeToWorkers,
 } from '../utils/attendance';
 import AttendanceMatrixGrid, { bucketForStatus } from './AttendanceMatrixGrid';
+import {
+  downloadAttendanceMatrixWorkbook,
+  formatLateMinutes,
+  formatOtHours,
+  monthTitle,
+  TOTAL_LATE_LABEL,
+  TOTAL_OT_LABEL,
+  workerMonthSummary,
+} from '../utils/attendanceExport';
+import { runPrintJob } from '../utils/printPageSize';
+
+/** The two total headings that fit a portrait sheet, where "Total Late" would wrap. */
+const PORTRAIT_TOTAL_LATE = 'Late';
+
+/**
+ * Which orientation the print job is being laid out for.
+ *
+ * Read from the PRINT page media query, which is what the browser reports for the paper in
+ * the print dialog: it is the only signal available to the page, and it changes when the
+ * reader switches Portrait / Landscape in that dialog. Screen preview (no print media) falls
+ * back to landscape, the wider sheet. Listening is attached while this screen is mounted, so
+ * a switch in the dialog re-lays the sheet out before it is captured.
+ */
+function usePrintOrientation() {
+  const [orientation, setOrientation] = useState('landscape');
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const query = window.matchMedia('print and (orientation: portrait)');
+    const read = () => setOrientation(query.matches ? 'portrait' : 'landscape');
+    read();
+    if (query.addEventListener) query.addEventListener('change', read);
+    else if (query.addListener) query.addListener(read);
+    return () => {
+      if (query.removeEventListener) query.removeEventListener('change', read);
+      else if (query.removeListener) query.removeListener(read);
+    };
+  }, []);
+
+  return orientation;
+}
 
 /** Short human description shown next to a record in the filtered list. */
 function describeRecord(record) {
@@ -241,13 +282,57 @@ export default function AttendanceSummaryDashboard() {
   const handleDateChange = useCallback((event) => setDate(event.target.value), []);
   const handleMonthChange = useCallback((event) => setMonth(event.target.value), []);
 
+  // Layout of the printed sheet, following the print dialog's Portrait / Landscape choice.
+  const printOrientation = usePrintOrientation();
+
+  // A one-line confirmation under the header after a download, so a click that produces
+  // a file in the Downloads folder never looks like a click that did nothing.
+  const [note, setNote] = useState('');
+
+  /** The month the exports cover: the picker's month, or the day's own month in day mode. */
+  const exportMonth = viewMode === 'daily' ? String(date || '').slice(0, 7) : month;
+
+  // Whole month, day 1..length, for the printed sheet below.
+  const printDays = useMemo(() => {
+    const [year, monthNumber] = String(exportMonth || '').split('-').map(Number);
+    if (!year || !monthNumber) return [];
+    const count = new Date(year, monthNumber, 0).getDate();
+    return Array.from({ length: count }, (_, index) => index + 1);
+  }, [exportMonth]);
+
+  // PRINTABLE ROWS.
+  //
+  // The print sheet is the SAME matrix, on paper: every worker shown (so an active search
+  // or card filter is respected — what is printed is what is on screen), the same day
+  // cells, and the same Total Late / Total OT beside them. The figures come from
+  // `workerMonthSummary`, the function the on-screen row reads, so the sheet and the
+  // screen cannot disagree.
+  const printRows = useMemo(() => statusFilteredWorkers.map((worker) => ({
+    worker,
+    summary: workerMonthSummary(worker, records, exportMonth),
+    department: worker.department || 'N/A',
+  })), [statusFilteredWorkers, records, exportMonth]);
+
+  /** Download the whole month as .xlsx — days plus the two totals, with a totals row. */
+  const handleExportExcel = useCallback(() => {
+    const result = downloadAttendanceMatrixWorkbook({ workers: statusFilteredWorkers, records, month: exportMonth });
+    setNote(result.written
+      ? `Monthly attendance matrix downloaded for ${monthTitle(exportMonth)} (${result.workers} workers).`
+      : 'Nothing to export for this month yet.');
+  }, [statusFilteredWorkers, records, exportMonth]);
+
+  /** Print / Save as PDF: the whole month, laid out for the orientation the dialog chose. */
+  const handlePrint = useCallback(() => {
+    runPrintJob({ bodyClass: 'print-att-matrix', scope: 'matrix' });
+  }, []);
+
   return (
     <section className="att-dash">
       <div className="att-dash-head">
         <div className="att-dash-filters">
           <div className="attendance-detail-tabs">
-            <button type="button" aria-pressed={viewMode === 'daily'} className={`attendance-tab ${viewMode === 'daily' ? 'active' : ''}`} onClick={() => toggleView('daily')}>Single Day</button>
-            <button type="button" aria-pressed={viewMode === 'monthly'} className={`attendance-tab ${viewMode === 'monthly' ? 'active' : ''}`} onClick={() => toggleView('monthly')}>Monthly View</button>
+            <button type="button" aria-pressed={viewMode === 'daily'} className={`attendance-tab ${viewMode === 'daily' ? ' active' : ''}`} onClick={() => toggleView('daily')}>Single Day</button>
+            <button type="button" aria-pressed={viewMode === 'monthly'} className={`attendance-tab ${viewMode === 'monthly' ? ' active' : ''}`} onClick={() => toggleView('monthly')}>Monthly View</button>
           </div>
           {viewMode === 'daily' ? (
             <label className="form-field"><span>📅 Single Day</span><input type="date" value={date} onChange={handleDateChange} /></label>
@@ -256,6 +341,7 @@ export default function AttendanceSummaryDashboard() {
           )}
           <label className="form-field att-search-field"><span>🔎 Search Worker</span><input type="search" value={search} placeholder="Name, ID or Department" onChange={handleSearchChange} /></label>
         </div>
+
         <div className="att-dash-cards">
           {CATEGORY_TONES.map(([key, label, tone]) => (
             <button key={key} type="button" className={`att-card ${tone} ${statusFilter === key ? 'active' : ''}`} onClick={() => toggleFilter(key)}>
@@ -279,6 +365,46 @@ export default function AttendanceSummaryDashboard() {
 
       {/* The matrix sits directly under the global header controls (tabs, date/month
           picker, search) and follows the same month + search + card filter. */}
+
+      {/* THE SHEET'S OWN TOOLBAR — directly above the table, spanning it.
+
+          Print / PDF and Excel act on THIS sheet: the month in the picker and the rows on
+          screen (search and card filter included), so what is printed or exported is the
+          report the manager is looking at. Sitting immediately above the table — rather
+          than up among the view tabs and summary cards — they read as the table's own
+          actions, and their right-hand end lines up with the sheet's right edge.
+
+          The month label on the left says which sheet these buttons act on. The buttons
+          never print: the print stylesheet reveals only the report itself. */}
+      <div className="att-sheet-toolbar">
+        <span className="att-sheet-toolbar-label">
+          Monthly Attendance Sheet · {monthTitle(exportMonth) || exportMonth}
+        </span>
+        <div className="att-export-actions">
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={handlePrint}
+            disabled={loading || Boolean(error)}
+            title="Print the monthly attendance sheet, or save it as PDF"
+          >
+            🖨 Print / PDF
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleExportExcel}
+            disabled={loading || Boolean(error) || printRows.length === 0}
+            title="Download the monthly attendance sheet as an .xlsx file"
+          >
+            ⬇ Excel
+          </button>
+        </div>
+      </div>
+
+      {note && (
+        <p className="att-export-note" role="status">{note}</p>
+      )}
       <AttendanceMatrixGrid
         workers={statusFilteredWorkers}
         records={records}
@@ -289,6 +415,77 @@ export default function AttendanceSummaryDashboard() {
         loading={loading}
         error={error}
       />
+
+      {/* ============================ THE PRINTED SHEET ============================
+          Hidden on screen and revealed ONLY by the print stylesheet, which hides
+          everything else on the page — so a print job can never capture the app shell,
+          the tabs, the cards or the export buttons.
+
+          It is a full copy of the month rather than "print the grid as it scrolls": a
+          screen table inside a scroll box prints only the part that happens to be
+          visible, and the frozen name column would be drawn over the day cells. This is
+          the whole report — every worker, every day, and the two summary columns — laid
+          out for whichever orientation the print dialog is set to. */}
+      <section className="att-matrix-print-sheet" aria-hidden="true">
+        <h1 className="att-matrix-print-title">Monthly Attendance Sheet</h1>
+        <p className="att-matrix-print-meta">
+          {monthTitle(exportMonth) || exportMonth} · {printRows.length} worker{printRows.length === 1 ? '' : 's'}
+          {statusFilter ? ` · filtered: ${statusFilter}` : ''}
+          {printOrientation === 'portrait' ? ' · Portrait' : printOrientation === 'landscape' ? ' · Landscape' : ''}
+        </p>
+        <table className={`att-matrix-print-table att-print-${printOrientation}`}>
+          <thead>
+            <tr>
+              <th className="att-print-name">Name / Emp ID</th>
+              {printDays.map((day) => (
+                <th key={day}>{day}</th>
+              ))}
+              {/* The heading changes with the sheet: the full words on landscape, short
+                  ones on the narrower portrait page (see `.att-print-full/-short`). */}
+              <th className="att-print-total">
+                <span className="att-print-full">{TOTAL_LATE_LABEL}</span>
+                <span className="att-print-short" title={TOTAL_LATE_LABEL}>{PORTRAIT_TOTAL_LATE}</span>
+              </th>
+              <th className="att-print-total">
+                <span className="att-print-full">{TOTAL_OT_LABEL}</span>
+                <span className="att-print-short" title={TOTAL_OT_LABEL}>{TOTAL_OT_LABEL}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {printRows.map(({ worker, summary, department }) => (
+              <tr key={worker.workerId}>
+                <th className="att-print-name">
+                  {worker.name}
+                  <span className="att-print-id">{worker.workerId}</span>
+                </th>
+                {printDays.map((day) => {
+                  const cell = summary.days[day];
+                  return (
+                    <td key={day}>
+                      {!cell || cell.kind === 'empty' ? '' : cell.kind === 'absent' ? (
+                        <span className="att-print-absent">Absent</span>
+                      ) : (
+                        <>
+                          <span className="att-print-dept">{cell.department || department}</span>
+                          <span className="att-print-time">{cell.inTime || 'N/A'}–{cell.outTime || 'N/A'}</span>
+                          {cell.lateMinutes > 0 && <span className="att-print-late">Late {formatLateMinutes(cell.lateMinutes)}</span>}
+                          {cell.otHours > 0 && <span className="att-print-ot">OT {formatOtHours(cell.otHours)}</span>}
+                        </>
+                      )}
+                    </td>
+                  );
+                })}
+                <td className="att-print-total">{summary.totalLate || '—'}</td>
+                <td className="att-print-total">{summary.totalOt || '—'}</td>
+              </tr>
+            ))}
+            {printRows.length === 0 && (
+              <tr><td colSpan={printDays.length + 3} className="att-print-empty">No workers to print.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </section>
     </section>
   );
 }

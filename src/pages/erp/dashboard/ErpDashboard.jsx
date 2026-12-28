@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { MODULE } from '../../../config/erpRoles';
 import { evaluateAllRules, syncAlerts, THRESHOLDS } from '../../../services/alertService';
 import { LoadingState, ErrorState, EmptyState } from '../../../components/erp/Primitives';
@@ -13,6 +13,7 @@ import {
   useErpDashboardModel, FLOW_COLORS, dayKey,
 } from '../../../components/erp/useErpDashboardModel';
 import { useHourlyMirrorReadiness } from '../../../hooks/useHourlyMirrorReadiness';
+import QualitySectorCards from '../../../components/quality/QualitySectorCards';
 
 /**
  * ROBIUL GARMENTS ERP — Overview / Dashboard.
@@ -40,6 +41,7 @@ import { useHourlyMirrorReadiness } from '../../../hooks/useHourlyMirrorReadines
  *     a separate customer entity, and the PO already links to one.
  */
 export default function ErpDashboard() {
+  const navigate = useNavigate();
   const today = dayKey(new Date());
   const model = useErpDashboardModel(today);
   // Whether floor entries can reach this dashboard at all. `hourlyProduction`
@@ -81,13 +83,12 @@ export default function ErpDashboard() {
 
   return (
     <div className="rge-dash">
-      {/* The header is the title alone. The factory/date subtitle and the two
-          top-right actions (Run alert rules, Open reports) were removed to keep
-          this area clean — the date is on the KPI cards and both actions are
-          reachable from their own modules in the sidebar. */}
-      <header className="rge-dash-head">
-        <h1 className="rge-dash-title">Dashboard</h1>
-      </header>
+      {/* No page title here. The current page's name is already shown inline
+          beside the ☰ button in the sidebar (`Sidebar.jsx` → pageTitle), so a
+          second "Dashboard" heading at the top of the body was a duplicate.
+          The factory/date subtitle and the top-right actions (Run alert rules,
+          Open reports) are also gone — the date is on the KPI cards and both
+          actions are reachable from their own modules in the sidebar. */}
 
       {/* Setup notice, shown only once the line master has settled on empty AND
           the floor has hourly rows waiting on it. Amber rather than red: the local
@@ -159,6 +160,21 @@ export default function ErpDashboard() {
           <OperatorOutputWidget model={model} />
           <EfficiencyWidget model={model} />
         </div>
+      </section>
+
+      {/* ============ 2b. QUALITY SECTORS ============
+          The same five cards the Quality Control screen shows on its Overview.
+          Each one is a link into that sector's detailed view, so the dashboard
+          answers "how is quality doing" and "show me" in one click. */}
+      <section className="rge-section">
+        <h2 className="rge-section-title">Quality Sectors</h2>
+        <QualitySectorCards
+          rows={model.qualitySectors.rows}
+          rework={model.qualitySectors.rework}
+          defects={model.qualitySectors.defects}
+          onOpen={(sector) => navigate(`/erp/quality?tab=${sector}`)}
+          compact
+        />
       </section>
 
       {/* ============ 3. PRODUCTION STATUS + ORDER MANAGEMENT ============ */}

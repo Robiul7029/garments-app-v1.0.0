@@ -42,6 +42,34 @@ export const LUNCH_HOURS = 0.5;
 /** The clock end of the paid shift. Overtime is anything that starts after this. */
 export const SHIFT_END_MINUTES = 18 * 60 + 30; // 18:30
 
+/**
+ * The shift's own clock times, as the "HH:MM" strings a <input type="time"> takes.
+ *
+ * These are the DEFAULT In-Time / Out-Time on the Smart Attendance form. They live
+ * here rather than in that page because they are the same 08:00 → 18:30 shift the
+ * hourly grid and the target engine already work to — a supervisor should not have
+ * to type the shift's own start and end on every worker's row, and two copies of
+ * "18:30" would eventually disagree about when the day ends.
+ *
+ * The form still writes whatever the user leaves in the box, so these are a
+ * starting VALUE, not a lock: clicking or typing a different time replaces them.
+ */
+export const SHIFT_START_TIME = '08:00';
+export const SHIFT_END_TIME = '18:30';
+
+/**
+ * The Saturday / Sunday shift: 08:00 → 16:30 (8.5 on the clock − 0.5 lunch = 8 hours net).
+ *
+ * Days 6 (Saturday) and 0 (Sunday) close the gate at 16:30, two hours before a weekday,
+ * so the weekend's standard net day is 8 hours and everything after 16:30 is overtime.
+ * These are the DEFAULT In-Time / Out-Time on those dates, and the OT cutoff the daily
+ * totals measure against.
+ */
+export const WEEKEND_SHIFT_END_TIME = '16:30';
+
+/** Net working hours of a weekend day, after its 30-minute lunch break. */
+export const WEEKEND_STANDARD_SHIFT_HOURS = 8;
+
 /** Productive hours in a full standard shift: 10.5 on the clock − 0.5 lunch = 10. */
 export const PRODUCTIVE_SHIFT_HOURS = STANDARD_SHIFT_HOURS;
 
@@ -131,6 +159,46 @@ export function overtimeHoursFrom(overtimeStart) {
  */
 export function totalWorkingHours(hours = [], overtimeStart = '') {
   return Math.round((productiveHours(hours) + overtimeHoursFrom(overtimeStart)) * 100) / 100;
+}
+
+/**
+ * The day of week a stored "YYYY-MM-DD" date names: 0 Sunday … 6 Saturday.
+ *
+ * Parsed as UTC midnight so the answer is the calendar day that was written down, not
+ * the local one — a stored date carries no zone, and shifting it by the machine's offset
+ * could move a Saturday into a Friday. Null when the value is not a real date.
+ *
+ * @param {string} date  'YYYY-MM-DD'
+ * @returns {number|null} 0..6, or null
+ */
+export function weekdayIndexFromDate(date) {
+  const key = String(date ?? '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return null;
+  const parsed = new Date(`${key}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== key) return null;
+  return parsed.getUTCDay();
+}
+
+/** True for Saturday and Sunday (day 6 and day 0) — the short shift days. */
+export function isWeekendDate(date) {
+  const day = weekdayIndexFromDate(date);
+  return day === 0 || day === 6;
+}
+
+/**
+ * The clock time a day's paid shift ends: 18:30 Monday–Friday, 16:30 Saturday / Sunday.
+ *
+ * This is the single OT cutoff. Work AT or before it is ordinary working time; work
+ * strictly AFTER it is overtime — so one minute past 16:30 on a Saturday is OT, while
+ * a Saturday that ends exactly at 16:30 is not.
+ */
+export function shiftEndTimeForDate(date) {
+  return isWeekendDate(date) ? WEEKEND_SHIFT_END_TIME : SHIFT_END_TIME;
+}
+
+/** The net standard hours of a day: 10 on a weekday, 8 on Saturday / Sunday. */
+export function standardHoursForDate(date) {
+  return isWeekendDate(date) ? WEEKEND_STANDARD_SHIFT_HOURS : STANDARD_SHIFT_HOURS;
 }
 
 /**

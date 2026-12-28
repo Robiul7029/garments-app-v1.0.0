@@ -59,12 +59,8 @@ export default function OrderManagementTabs() {
 
   return (
     <div className="erp-page">
-      <header className="erp-page-header">
-        <div>
-          <h1 className="erp-page-title">{module.icon} {module.label}</h1>
-          <p className="erp-page-description">{active.description || module.description}</p>
-        </div>
-      </header>
+      {/* No page header here: the bar sits directly under the app header, and the
+          screen below (e.g. the order book) carries its own title. */}
 
       {/* The tab bar. `role="tablist"` + roving arrow keys, so it is a real tab
           control to a screen reader rather than three styled buttons. */}

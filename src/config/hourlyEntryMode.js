@@ -144,9 +144,10 @@ export function isDayRow(row = {}) {
 // A QC Product Check records INSPECTION, not production: pieces checked and how
 // they were classified. Counting it as output would inflate every figure the
 // factory reads, so it is kept out of the output aggregators entirely and written
-// to its own collection. Its one derived figure is:
+// to its own collection. Its derived figures are:
 //
-//   Total Checked = OK Pcs + Alter Pcs + Defect Pcs
+//   Total Checked = OK Pcs + Alter Pcs + Defect Pcs + Rework Pcs
+//   OK Pcs        = Total Checked - (Alter + Defect + Rework)
 //
 // which is the brief's auto-calculation, stated here once so the form, the stored
 // row and the QC report cannot compute it three different ways.
@@ -455,6 +456,63 @@ export function defectTypeOptions(added = [], chosen = []) {
 }
 
 /**
+ * One blank row of the "Defects Found" table.
+ *
+ * The QC records each fault it found as its own row — the defect type, its
+ * category, its severity and how many pieces carried it — so a check that found a
+ * skip stitch on three pieces and an oil spot on one records both, rather than one
+ * lumped count. The same row shape is used by the Daily Production QC form and the
+ * Quality Control inspection form, so a row written by one opens in the other.
+ */
+export function blankDefectRow() {
+  return { name: '', category: '', severity: 'Major', qty: '' };
+}
+
+/**
+ * The defect rows of a stored record, normalised for the form.
+ *
+ * Accepts the list the form keeps (`defects`), a JSON string of it, or the older
+ * single `defect_type` string — so a check written before the rows existed still
+ * re-opens with its defect named instead of coming up blank.
+ */
+export function defectRowsOf(form = {}) {
+  let raw = form.defects;
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw); } catch { raw = null; }
+  }
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw.map((row) => ({
+      name: String(row?.name ?? row?.defect ?? row?.type ?? '').trim(),
+      // The STANDARD row: Defect Type, Category, Severity, Qty — the same four
+      // fields the Quality Inspection form records.
+      category: String(row?.category ?? '').trim(),
+      severity: String(row?.severity ?? '').trim() || 'Major',
+      qty: row?.qty === undefined || row?.qty === null ? '' : String(row.qty),
+    }));
+  }
+  return asList(form.defect_types ?? form.defect_type)
+    .map((name) => ({ name, category: '', severity: 'Major', qty: '' }));
+}
+
+/**
+ * The defect rows as they are stored: blank rows dropped, quantities numeric.
+ *
+ * A row with a quantity but no type is kept — the count is real even when the
+ * reason was not named — and a row with neither is dropped, so an untouched
+ * "+ Add defect row" never lands in the record.
+ */
+export function cleanDefectRows(rows = []) {
+  return (Array.isArray(rows) ? rows : [])
+    .map((row) => ({
+      name: String(row?.name || '').trim(),
+      category: String(row?.category || '').trim(),
+      severity: String(row?.severity || 'Major').trim() || 'Major',
+      qty: Math.max(0, qcNum(row?.qty)),
+    }))
+    .filter((row) => row.name || row.qty > 0);
+}
+
+/**
  * A list with `value` added, or `null` when there is nothing to add.
  *
  * `null` — rather than an unchanged array — for a blank value or one already carried
@@ -495,27 +553,290 @@ function qcNum(value) {
 /**
  * The QC figures, with the brief's auto-calculation applied.
  *
- *   totalChecked = okPcs + alterPcs + defectPcs
+ *   totalChecked = okPcs + alterPcs + defectPcs + reworkPcs
+ *
+ * Rework / re-check is a separate count of pieces that have to be worked again; it
+ * is part of what was checked, so it is added into the total exactly once (it is
+ * never also part of the OK count a caller passes).
  *
  * `passRate` is the OK share of everything checked — the figure a QC report
  * ranks lines by — and `defectRate` is the reject share, both zero-safe so a
  * half-filled check never shows "NaN%".
  */
-export function computeQcTotals({ okPcs = 0, alterPcs = 0, defectPcs = 0 } = {}) {
+export function computeQcTotals({ okPcs = 0, alterPcs = 0, defectPcs = 0, reworkPcs = 0 } = {}) {
   const ok = qcNum(okPcs);
   const alter = qcNum(alterPcs);
   const defect = qcNum(defectPcs);
-  const totalChecked = ok + alter + defect;
+  const rework = qcNum(reworkPcs);
+  const totalChecked = ok + alter + defect + rework;
   const round1 = (n) => Math.round(n * 10) / 10;
   return {
     okPcs: ok,
     alterPcs: alter,
     defectPcs: defect,
+    reworkPcs: rework,
     totalChecked,
     passRate: totalChecked > 0 ? round1((ok / totalChecked) * 100) : 0,
     alterRate: totalChecked > 0 ? round1((alter / totalChecked) * 100) : 0,
     defectRate: totalChecked > 0 ? round1((defect / totalChecked) * 100) : 0,
+    reworkRate: totalChecked > 0 ? round1((rework / totalChecked) * 100) : 0,
   };
+}
+
+/**
+ * The QC figures for the FIVE-BOX table / Final QC layout.
+ *
+ * TOTAL CHECK QUANTITY IS TYPED; "OK PCS / CHECK COMPLETE" IS CALCULATED.
+ *
+ * The QC types how many pieces went through the check (``500``), and counts what
+ * came out of those pieces as work — Alter, Defect / Reject and Rework. Everything
+ * left is the body that passed:
+ *
+ *   totalChecked ("Total Check Quantity")     = typed (500)
+ *   okPcs        ("OK Pcs / Check Complete")  = typed - alter - defect
+ *
+ * REWORK / RE-CHECK IS NOT SUBTRACTED. A reworked piece is a piece that was already
+ * counted as a fault and then mended, so it is back in the pool — taking it off the
+ * OK figure a second time would understate the pieces the line can ship. It is
+ * recorded and reported (its own rate included), but it does not change OK Pcs.
+ *
+ * Never negative: a check whose faults exceed the quantity it claims reports 0, so
+ * a mis-keyed figure cannot produce "-40 pcs OK". The rates are each bucket's share
+ * of the typed quantity.
+ *
+ * When no quantity is typed (an empty box), the faults are summed instead, so the
+ * row still says something sensible before the QC fills the first box in.
+ *
+ * Zero-safe: an empty check reports 0% rather than "NaN%".
+ */
+export function computeQcFive({ totalChecked = 0, alterPcs = 0, defectPcs = 0, reworkPcs = 0 } = {}) {
+  const alter = Math.max(0, qcNum(alterPcs));
+  const defect = Math.max(0, qcNum(defectPcs));
+  const rework = Math.max(0, qcNum(reworkPcs));
+  // Only Alter and Defect / Reject come off the quantity; Rework is reported, not
+  // subtracted (see above).
+  const faultTotal = alter + defect;
+  const typed = Math.max(0, qcNum(totalChecked));
+  // The typed quantity is the truth; only an EMPTY box falls back to the faults.
+  const total = totalChecked === '' || totalChecked === null || totalChecked === undefined
+    ? faultTotal
+    : Math.max(typed, faultTotal);
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const okPcs = Math.max(0, total - faultTotal);
+  return {
+    alterPcs: alter,
+    defectPcs: defect,
+    reworkPcs: rework,
+    totalChecked: total,
+    // What is left of the quantity checked once Alter and Defect / Reject are taken
+    // out — the body that is OK / complete. Never below zero.
+    okPcs,
+    passRate: total > 0 ? round1((okPcs / total) * 100) : 0,
+    alterRate: total > 0 ? round1((alter / total) * 100) : 0,
+    defectRate: total > 0 ? round1((defect / total) * 100) : 0,
+    reworkRate: total > 0 ? round1((rework / total) * 100) : 0,
+  };
+}
+
+/**
+ * The QC figures for the TWO-BOX layout: Total Checked and Alter / Defect.
+ *
+ * The brief asks the body-check form to collect only two figures — everything
+ * that went through the check, and everything that came out of it needing work or
+ * being rejected. Pass and defect percentages are then derived against the total.
+ *
+ * `totalChecked` is the figure TYPED (the first box).
+ *
+ * Pass rate is what the check actually passed: the OK pieces over the pieces
+ * checked — `(total − alterDefect) / total`. A failed piece that ALSO needed
+ * altering would otherwise be counted as both OK and faulty, which is why this
+ * is NOT `100 − alterRate`. Alter / defect exceeding the total reads as 0%.
+ *
+ * Zero-safe: an empty check reports 0% rather than "NaN%".
+ */
+export function computeQcSummary({ totalChecked = 0, alterDefect = 0 } = {}) {
+  const typed = Math.max(0, qcNum(totalChecked));
+  const alter = Math.max(0, qcNum(alterDefect));
+  const total = Math.max(typed, alter);
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const okPcs = Math.max(0, total - alter);
+  return {
+    totalChecked: total,
+    alterDefect: alter,
+    okPcs,
+    alterRate: total > 0 ? round1((alter / total) * 100) : 0,
+    passRate: total > 0 ? round1((okPcs / total) * 100) : 0,
+  };
+}
+
+/**
+ * The destinations OK pieces may be routed to when a check is saved.
+ *
+ * A passing piece still has to go SOMEWHERE, and the two places are different
+ * departments with their own ledgers:
+ *
+ *   wash      -> the Washing Plan / Send to Washing ledger
+ *   delivery  -> the Ready for Delivery ledger
+ *
+ * `collection` is the key the destination module already reads, so routing writes
+ * into the screen the department already looks at rather than inventing a third
+ * list nobody watches.
+ */
+export const QC_DESTINATIONS = [
+  { value: 'wash', label: 'Ready for Wash', collection: 'send-to-washing', hint: 'Sends the OK pieces to the Washing Plan' },
+  { value: 'delivery', label: 'Ready for Delivery', collection: 'ready-for-delivery', hint: 'Sends the OK pieces to Ready for Delivery' },
+  // The FINAL check is the last inspection before packing, so its OK pieces go to
+  // packing or to the warehouse — not back to wash / delivery.
+  { value: 'packing', label: 'Ready to Packing', collection: 'ready-for-packing', hint: 'Sends the OK pieces to Packing' },
+  { value: 'warehouse', label: 'Ready to Warehouse', collection: 'ready-for-warehouse', hint: 'Sends the OK pieces to the Warehouse' },
+];
+
+/**
+ * The destinations a given CHECK TYPE offers.
+ *
+ *   Final QC Check -> Ready to Packing / Ready to Warehouse
+ *   every other    -> Ready for Wash / Ready for Delivery
+ *
+ * The check type decides where a passing piece can go, so the form never offers a
+ * destination that does not apply to the inspection point.
+ */
+export function qcDestinationsForCheckType(checkType) {
+  const final = checkType === QC_CHECK_TYPE_FINAL;
+  return QC_DESTINATIONS.filter((d) => (final
+    ? d.value === 'packing' || d.value === 'warehouse'
+    : d.value === 'wash' || d.value === 'delivery'));
+}
+
+/** The destination keys a stored row carries, defaults included. */
+export function qcDestinationsOf(form = {}) {
+  const stored = form.destinations ?? form.qc_destinations;
+  return asList(stored).filter((key) => QC_DESTINATIONS.some((d) => d.value === key));
+}
+
+/**
+ * The destination an ORDER routes its OK pieces to, by default.
+ *
+ * The order master carries `wash_type` ("Wash" / "Non-Wash" — see ORDER_FIELDS in
+ * orderWorkflow), so a washed garment belongs in the Washing Plan and a garment
+ * that never touches water goes straight to Ready for Delivery. The default is
+ * applied the moment an Order No is chosen on the QC Product Check form, so the
+ * person checking does not have to remember which kind of order this is.
+ *
+ * Returns `null` when the order is unknown or carries no value: an order this
+ * form cannot answer for gets NO default tick rather than a guess. The value is
+ * only ever a starting point — the checkboxes stay editable, so the user can
+ * override it for a single entry without changing the order.
+ *
+ * Both spellings an order row may use are accepted (`wash_type` from the Order
+ * Input form, `washType` from the ERP shape). "Non-Wash" is tested FIRST, so the
+ * substring "wash" inside it can never be read as a wash order.
+ */
+export function qcDestinationForOrder(order) {
+  if (!order) return null;
+  const raw = String(order?.wash_type ?? order?.washType ?? '').trim().toLowerCase();
+  if (!raw) return null;
+  // "non-wash", "non wash", "no wash", "without wash" all mean the same thing.
+  if (/non[\s_-]*wash|no[\s_-]*wash/.test(raw)) return 'delivery';
+  if (/wash/.test(raw)) return 'wash';
+  return null;
+}
+
+/**
+ * The order's running totals for one destination, up to a date.
+ *
+ *   routed   the pieces ALREADY in that ledger for this order (plus the quantity this
+ *            check is about to add, when `include` is passed) — the achievement figure
+ *   pending  what the order still owes that department: PO qty − routed
+ *
+ * The ledger rows come from the destination module itself (`send-to-washing` carries
+ * `qty_sent`, `ready-for-delivery` carries `qty`), so the numbers here are the same
+ * ones those screens show. Rows dated after the check date are ignored: "up to today"
+ * means what has happened by then, not the whole future plan.
+ *
+ * Order No is the key. A row without one is skipped rather than guessed at, and a
+ * missing PO qty reports 0 pending instead of a negative balance.
+ */
+export function qcDestinationTotals({ rows = [], order_no = '', poQty = 0, date = '', include = 0 } = {}) {
+  const order = String(order_no || '').trim().toLowerCase();
+  let routed = 0;
+  (Array.isArray(rows) ? rows : []).forEach((row) => {
+    if (!row) return;
+    if (String(row.order_no || '').trim().toLowerCase() !== order) return;
+    if (!order) return;
+    const day = String(row.date || row.date_ready || '').slice(0, 10);
+    if (date && day && day > date) return;
+    routed += qcNum(row.qty_sent ?? row.qty);
+  });
+  const achievement = routed + Math.max(0, qcNum(include));
+  const orderQty = Math.max(0, qcNum(poQty));
+  return {
+    routed,
+    achievement,
+    orderQty,
+    pending: orderQty > 0 ? Math.max(0, orderQty - achievement) : 0,
+  };
+}
+
+/**
+ * The repair figures for a Body Reject / Repair Check.
+ *
+ *   pending   what is STILL un-repaired — fetched by the form from earlier QC data
+ *   repaired  typed by the QC, the pieces actually mended
+ *   balance   pending − repaired, floored at 0 so an over-claim never shows negative
+ *
+ * Zero-safe for a half-filled form.
+ */
+export function qcRepairState({ pending = 0, repaired = 0 } = {}) {
+  const open = Math.max(0, qcNum(pending));
+  const done = Math.max(0, qcNum(repaired));
+  return {
+    pending: open,
+    repaired: done,
+    balance: Math.max(0, open - done),
+  };
+}
+
+/**
+ * How many pieces an earlier line / table check left for repair.
+ *
+ * A reject that has not been mended is the alter + defect share of the checks
+ * recorded BEFORE this one, minus whatever a repair check has already fixed. The
+ * form supplies the rows; the arithmetic lives here so it is tested.
+ *
+ * A row is counted when it belongs to the same order (and style, when both name
+ * one), is not itself a repair check, and was taken on or before the repair date.
+ * Order No is the key the floor works against, so a check against another order is
+ * never folded in — that would offer a QC pieces they never inspected.
+ */
+export function qcPendingRepairPcs(rows = [], { order_no = '', style = '', date = '' } = {}) {
+  const order = String(order_no || '').trim().toLowerCase();
+  const wantedStyle = String(style || '').trim().toLowerCase();
+  let rejects = 0;
+  let repaired = 0;
+
+  (Array.isArray(rows) ? rows : []).forEach((row) => {
+    if (!row) return;
+    const rowOrder = String(row.order_no || '').trim().toLowerCase();
+    const rowStyle = String(row.style || '').trim().toLowerCase();
+    if (order && rowOrder && rowOrder !== order) return;
+    if (!order && wantedStyle && rowStyle && rowStyle !== wantedStyle) return;
+    if (!order && !wantedStyle) return;
+    const day = String(row.date || '').slice(0, 10);
+    if (date && day && day > date) return;
+
+    if (row.check_type === QC_CHECK_TYPE_REPAIR) {
+      repaired += qcNum(row.repaired_pcs ?? row.repaired);
+      return;
+    }
+    // The reject share of an earlier check, in the two shapes a row can carry.
+    if (row.alter_pcs !== undefined || row.defect_pcs !== undefined) {
+      rejects += qcNum(row.alter_pcs) + qcNum(row.defect_pcs);
+      return;
+    }
+    rejects += qcNum(row.alter_defect_pcs ?? row.defect_qty);
+  });
+
+  return Math.max(0, rejects - repaired);
 }
 
 /**
@@ -529,6 +850,65 @@ export function computeQcTotals({ okPcs = 0, alterPcs = 0, defectPcs = 0 } = {})
 export const QC_COLLECTION = 'quality-control';
 
 /**
+ * The kinds of body a QC Product Check can inspect.
+ *
+ * A check is taken either on the line (garments still on the sewing line) or on
+ * the finishing table (garments that have left the line) — the same figures, but a
+ * different inspection point, and the QC reports need to tell the two apart.
+ */
+export const QC_CHECK_TYPES = [
+  { value: 'Inline Check', label: 'Inline Check' },
+  { value: 'End Line Check', label: 'End Line Check' },
+  // The FINAL check: the last inspection before the garment is packed. It is
+  // taken on a finished body, so it uses the same four figures as an End Line
+  // Check (OK / Alter / Defect / Total) — the difference is the inspection POINT,
+  // which the QC reports need to tell apart.
+  { value: 'Final QC Check', label: 'Final QC Check' },
+];
+
+/**
+ * The REWORK pass — pieces that failed an earlier check come back here to be
+ * repaired. It asks different questions (how much is still un-repaired, how much
+ * has been mended, and what is left), so it has its own layout. See `qcRepairState`.
+ *
+ * It is NOT one of the three inspection points the Check Type dropdown offers: the
+ * brief fixes that list to Inline / End Line / Final QC. The value is kept so a
+ * repair row written before the list was narrowed still re-opens on its own layout
+ * instead of being read as a blank check.
+ */
+export const QC_CHECK_TYPE_REPAIR = 'Body Reject / Repair Check';
+
+/** The check type a form starts on, so the field is never blank. */
+export const DEFAULT_QC_CHECK_TYPE = QC_CHECK_TYPES[0].value;
+
+/**
+ * The check types by name.
+ *
+ * They no longer drive different QC layouts: every inspection point (Inline /
+ * End Line / Final QC) opens the SAME entry block — the colour cards plus the
+ * five figures (Total Check Quantity, Alter, Defect / Reject, Rework, OK Pcs).
+ * The names are kept so the form and the reports compare against a constant
+ * rather than a string literal, and so the inspection point still travels with
+ * the record.
+ */
+export const QC_CHECK_TYPE_LINE = 'Inline Check';
+export const QC_CHECK_TYPE_TABLE = 'End Line Check';
+export const QC_CHECK_TYPE_FINAL = 'Final QC Check';
+
+/**
+ * Normalises a stored `check_type` into one of the known values.
+ *
+ * A repair row keeps its own value (it has its own layout), and anything else
+ * unknown or missing falls back to the default, so an older row still renders a
+ * sensible dropdown selection.
+ */
+export function normaliseQcCheckType(value) {
+  if (value === QC_CHECK_TYPE_REPAIR) return QC_CHECK_TYPE_REPAIR;
+  const match = QC_CHECK_TYPES.find((t) => t.value === value);
+  return match ? match.value : DEFAULT_QC_CHECK_TYPE;
+}
+
+/**
  * Builds the QC record from a form's values, in the Quality Control screen's
  * stored shape.
  *
@@ -537,20 +917,80 @@ export const QC_COLLECTION = 'quality-control';
  * while every existing reader still finds the fields it knows.
  */
 export function buildQcRecord(form = {}) {
-  const totals = computeQcTotals({
-    okPcs: form.ok_pcs,
-    alterPcs: form.alter_pcs,
-    defectPcs: form.defect_pcs,
-  });
+  // TWO figures (Total Checked + Alter / Defect) are the form's own input. When they
+  // are present the OK / alter / defect split is derived from them, so the record can
+  // never show a total that disagrees with the boxes. A caller that still passes the
+  // old triple (`ok_pcs` / `alter_pcs` / `defect_pcs`) is unchanged.
+  const summary = (form.total_checked === undefined && form.alter_defect_pcs === undefined)
+    ? null
+    : computeQcSummary({ totalChecked: form.total_checked, alterDefect: form.alter_defect_pcs });
+  const totals = summary
+    ? {
+      ...summary,
+      // The whole second box is the alter + defect count. It is recorded as ALTER
+      // because that is the bucket the floor works from; a reader that needs the
+      // rejects alone still finds them on `defect_pcs`, which is 0 in this layout.
+      alterPcs: summary.alterDefect,
+      defectPcs: 0,
+      defectRate: summary.alterRate,
+    }
+    : computeQcTotals({
+      okPcs: form.ok_pcs,
+      alterPcs: form.alter_pcs,
+      defectPcs: form.defect_pcs,
+      reworkPcs: form.rework_pcs ?? form.reworkPcs ?? form.recheck_pcs,
+    });
+  // The FIFTH box of the table layout. Typed like Alter and Defect / Reject, and
+  // carried on the record so a rework / re-check count is never lost.
+  const reworkPcs = Math.max(0, qcNum(form.rework_pcs ?? form.reworkPcs ?? form.recheck_pcs));
   // Each of the three multi-value fields is stored as the comma-separated string every
   // existing reader prints. A plain string is accepted too (an older caller, or a
   // re-opened row), which is what `joinList` normalises.
   const processes = joinList(form.processes ?? form.process);
-  const colors = joinList(form.colors ?? form.color);
-  const defectTypes = joinList(form.defect_types ?? form.defect_type);
+  // The colour boxes are the source when the form supplies them; `colors` is the
+  // derived list the form keeps in step. Reading the boxes first means a colour
+  // typed into a box is saved even if the derived list has not caught up.
+  const colors = joinList(
+    Array.isArray(form.qc_color_rows) && form.qc_color_rows.some((r) => String(r || '').trim())
+      ? form.qc_color_rows
+      : (form.colors ?? form.color),
+  );
+  // The defect rows are the detailed log; the joined string is derived from them
+  // when they carry names, so the two can never disagree.
+  const defectRows = cleanDefectRows(form.defects);
+  const defectTypes = joinList(
+    defectRows.length > 0
+      ? defectRows.map((row) => row.name).filter(Boolean)
+      : (form.defect_types ?? form.defect_type),
+  );
+  // The repair pass, when this is a Body Reject / Repair Check.
+  const checkType = normaliseQcCheckType(form.check_type ?? form.checkType);
+  const isRepair = checkType === QC_CHECK_TYPE_REPAIR;
+  const repair = isRepair
+    ? qcRepairState({ pending: form.pending_repair_pcs, repaired: form.repaired_pcs })
+    : null;
+  // Where the OK pieces were routed. An empty list means "not routed yet", which is
+  // a valid state — the check is still a record of inspection.
+  const destinations = qcDestinationsOf(form);
   return {
     date: form.date,
     order_no: form.order_no || '',
+    // WHICH KIND OF CHECK this is — Inline Check or End Line Check. Stored on
+    // every QC record so the inspection point travels with the figures.
+    check_type: checkType,
+    // The repair pass's own three figures. Written only for that check type, so a
+    // line or table check never carries a stale repair count.
+    ...(repair
+      ? { pending_repair_pcs: repair.pending, repaired_pcs: repair.repaired, repair_balance_pcs: repair.balance }
+      : {}),
+    // Destination routing for the OK pieces, and the OK count those destinations
+    // will receive (the form writes that quantity into each chosen ledger).
+    destinations,
+    destination_ok_pcs: form.ok_pcs_for_destination !== undefined && form.ok_pcs_for_destination !== ''
+      ? qcNum(form.ok_pcs_for_destination)
+      : totals.okPcs,
+    // WHO took the check — a Manpower Management staff member designated QC.
+    qc_name: String(form.qc_name ?? form.qcName ?? '').trim(),
     style: form.style || '',
     line: form.line_no || form.line || '',
     // `process` keeps its single-string shape for the QC screen's own readers; the
@@ -563,15 +1003,26 @@ export function buildQcRecord(form = {}) {
     // The key is still written (empty) so a reader expecting it finds a value rather
     // than undefined — and the supervisor, who does run the check, is carried instead.
     employee: '',
-    supervisor: form.supervisor || '',
-    // The Quality Control screen's own field names.
+    // The QC who signed the check is the person it happened under, so the same name
+    // is carried on `supervisor` too — every existing reader that asks "who checked
+    // this" keeps working without knowing about the new field.
+    supervisor: form.qc_name || form.supervisor || '',
+    // The Quality Control screen's own field names. `defect_qty` is the whole
+    // alter + defect figure the second box collected, so the ERP screen's defect
+    // rate reads the same number this form showed.
     checked: totals.totalChecked,
-    defect_qty: totals.defectPcs,
+    defect_qty: summary ? summary.alterDefect : totals.defectPcs,
+    // The two-box layout's own figure, kept by name so a reader never has to add
+    // `alter_pcs` and `defect_pcs` back together.
+    alter_defect_pcs: summary ? summary.alterDefect : totals.alterPcs + totals.defectPcs,
     // The full QC breakdown, additively.
     ok_pcs: totals.okPcs,
     alter_pcs: totals.alterPcs,
     defect_pcs: totals.defectPcs,
     total_checked: totals.totalChecked,
+    // The quantity the QC TYPED as having gone through the table ("Total Check
+    // Quantity"). `total_checked` stays the same figure for every existing reader.
+    check_qty: totals.totalChecked,
     pass_rate: totals.passRate,
     alter_rate: totals.alterRate,
     defect_rate: totals.defectRate,
@@ -579,7 +1030,23 @@ export function buildQcRecord(form = {}) {
     // list rides alongside for the multi-select to re-open from.
     defect_type: defectTypes,
     defect_types: asList(defectTypes),
+    // The colour-wise figures: one entry per colour ticked in the Color
+    // multi-select, `{ color, ok_pcs, alter_pcs, defect_pcs, total_checked,
+    // alter_defect_pcs, repaired_pcs }`. Kept as data so each colour's own check
+    // can be reported separately; the totals above are their sum.
+    color_data: Array.isArray(form.color_data) ? form.color_data : [],
+    // Rework / Re-check — the table layout's fifth box.
+    rework_pcs: reworkPcs,
+    // ---- Defects found, inspection proof and the supervisor's notes ----
+    // The defect rows are the detailed log of WHAT was found, alongside the counts
+    // above: one row per fault, with its own quantity and note. `defect_type` stays
+    // the joined string every existing reader prints, so nothing downstream changes.
+    defects: defectRows,
+    defect_occurrences: defectRows.reduce((sum, row) => sum + row.qty, 0),
+    // The attached proof images (name + data URL) and the free-text remarks.
+    photos: Array.isArray(form.photos) ? form.photos : [],
     remarks: form.remarks || '',
+    comments: form.remarks || '',
     entry_type: 'qc',
   };
 }

@@ -100,7 +100,16 @@ export function summariseStock(items = [], ledger = []) {
   });
 
   const byItem = itemRows.map((item) => {
-    const qty = stockFromLedger(movesByItem.get(item.id) || []);
+    const movements = movesByItem.get(item.id) || [];
+    // Older item records carry an opening quantity but no Opening ledger entry.
+    // Use it as the starting balance only in that case, preventing a migrated
+    // Opening movement and the legacy item value from being counted twice.
+    const hasOpeningMovement = movements.some((entry) => (
+      entry.type === 'Opening'
+      && (!item.storeId || !entry.storeId || String(entry.storeId) === String(item.storeId))
+    ));
+    const openingQty = hasOpeningMovement ? 0 : toNumber(item.openingQty);
+    const qty = stockFromLedger(movements, openingQty);
     const level = stockLevel(item, qty);
     const minQty = toNumber(item.minQty);
     const maxQty = toNumber(item.maxQty);

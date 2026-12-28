@@ -1,0 +1,54 @@
+﻿url        http://localhost:5174/qa-hourly-colors.html?v=520
+http       200
+load       5163ms
+title      "QA — QC color field"
+bodyChars  1111
+patchright c:\Users\HR\.vscode\extensions\danielsanmedium.dscodegpt-3.24.81\standalone\
+browser    pinned Chromium  C:\Users\HR\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe
+text       ⏱️ Hourly Production Working Day + New Entry ⬇ Download Report NEW QC PRODUCT CHECK ENTRY ⏱️ Hourly Production One box per hour worked 📅 Daily Production One Full Day Output box 🏭 Total Line Output 
+script     {
+ "out": [
+  {
+   "label": "Navy alter pieces",
+   "cleared": "",
+   "typed": "15"
+  },
+  {
+   "label": "Navy defect or reject pieces",
+   "cleared": "",
+   "typed": "15"
+  },
+  {
+   "label": "Navy rework or re-check pieces",
+   "cleared": "",
+   "typed": "15"
+  },
+  {
+   "label": "White alter pieces",
+   "cleared": "",
+   "typed": "15"
+  },
+  {
+   "label": "White defect or reject pieces",
+   "cleared": "",
+   "typed": "15"
+  },
+  {
+   "label": "White rework or re-check pieces",
+   "cleared": "",
+   "typed": "15"
+  }
+ ],
+ "summary": [
+  "Total Check Quantity = 90",
+  "Total Pcs OK / Check Complete = 90",
+  "Alter Pcs = 30",
+  "Defect / Reject Pcs = 30",
+  "Rework / Re-check = 30"
+ ]
+}
+
+console errors/warnings (1):
+  [error] Failed to load resource: the server responded with a status of 404 (Not Found)
+
+requests failed (0):

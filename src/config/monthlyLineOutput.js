@@ -93,6 +93,8 @@ export function buildLineOutputRecord(entry = {}) {
     // Which month's collection this row belongs in. Stored on the row as well as in
     // the collection name, so a row is still self-describing if it is ever exported.
     entry_type: 'line',
+    orderId: String(entry.orderId || entry.order_id || '').trim(),
+    order_id: String(entry.orderId || entry.order_id || '').trim(),
     order_no: String(entry.order_no || '').trim(),
     style: String(entry.style || '').trim(),
     line_no: String(entry.line_no || entry.line || '').trim(),

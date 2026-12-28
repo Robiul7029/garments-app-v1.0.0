@@ -125,15 +125,29 @@ const RECORD_RULES = {
     const checked = toNumber(values.checkedQty);
     const defect = toNumber(values.defectQty);
     if (defect > checked) addError(errors, 'defectQty', 'Defect qty cannot exceed checked qty.');
+    // Rework and reject come OUT of the defective pieces, so together they can
+    // never exceed them. (The older rule compared them with `defect` — the same
+    // figure — so it was right; this stays as the explicit statement of it.)
     if (toNumber(values.reworkQty) + toNumber(values.rejectQty) > defect) {
       addError(errors, 'rejectQty', 'Rework + Reject cannot exceed the defect qty.');
+    }
+    if (toNumber(values.defectOccurrences) > 0 && toNumber(values.defectOccurrences) < defect) {
+      // Occurrences can exceed the defective count (a piece may carry several
+      // defects) but they can never be fewer than the defective pieces.
+      addError(errors, 'defectOccurrences', 'Defect occurrences cannot be fewer than the defective pieces.');
     }
   },
 
   [C.END_LINE_QC]: (values, errors) => {
     const checked = toNumber(values.checkedQty);
-    if (toNumber(values.passedQty) + toNumber(values.failedQty) > checked) {
-      addError(errors, 'failedQty', 'Passed + Failed cannot exceed checked qty.');
+    // Passed + rework + reject are the pieces the check accounted for; `failedQty`
+    // is the older field the same split was written under.
+    const failed = toNumber(values.failedQty) || (toNumber(values.defectQty) - toNumber(values.reworkQty) - toNumber(values.rejectQty));
+    if (toNumber(values.passedQty) + Math.max(0, failed) + toNumber(values.reworkQty) + toNumber(values.rejectQty) > checked) {
+      addError(errors, 'passedQty', 'Passed + Rework + Reject cannot exceed checked qty.');
+    }
+    if (toNumber(values.totalOutput) > 0 && checked > toNumber(values.totalOutput)) {
+      addError(errors, 'checkedQty', 'Checked qty cannot exceed the line output.');
     }
   },
 
@@ -141,6 +155,25 @@ const RECORD_RULES = {
     if (parseDate(values.date) && values.result === 'Pass' && toNumber(values.defectsFound) > 0) {
       // Not an error — a pass can carry non-critical observations — but flagged.
       addError(errors, 'result', 'Result is marked Pass but defects were found. Confirm before saving.');
+    }
+    // A critical defect fails the lot whatever the AQL acceptance number says,
+    // so a saved Pass with a critical defect is a contradiction, not a warning.
+    const found = toNumber(values.criticalDefects) + toNumber(values.majorDefects) + toNumber(values.minorDefects);
+    if (found > toNumber(values.inspectionQty)) {
+      addError(errors, 'majorDefects', 'Defects found cannot exceed the pieces inspected.');
+    }
+    if (values.result === 'Pass' && toNumber(values.criticalDefects) > 0) {
+      addError(errors, 'result', 'A critical defect fails the inspection — the result cannot be Pass.');
+    }
+  },
+
+  [C.REWORK_JOBS]: (values, errors) => {
+    const qty = toNumber(values.rework_qty);
+    if (toNumber(values.reinspected_qty) > qty) {
+      addError(errors, 'reinspected_qty', 'Re-inspected quantity cannot exceed the rework quantity.');
+    }
+    if (toNumber(values.passed_qty) > toNumber(values.reinspected_qty)) {
+      addError(errors, 'passed_qty', 'Passed quantity cannot exceed what was re-inspected.');
     }
   },
 

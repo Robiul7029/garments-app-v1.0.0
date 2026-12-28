@@ -1,0 +1,65 @@
+{
+  "docHeight": 796,
+  "printable": 1017,
+  "paintedTitles": 1,
+  "boxes": [
+    {
+      "sel": ".module",
+      "top": 0,
+      "height": 785,
+      "display": "block",
+      "position": "static"
+    },
+    {
+      "sel": ".module-header",
+      "top": 0,
+      "height": 0,
+      "display": "none",
+      "position": "static"
+    },
+    {
+      "sel": ".entry-form",
+      "top": 0,
+      "height": 0,
+      "display": "none",
+      "position": "static"
+    },
+    {
+      "sel": ".attendance-modal-backdrop",
+      "top": 0,
+      "height": 785,
+      "display": "block",
+      "position": "static"
+    },
+    {
+      "sel": ".attendance-modal",
+      "top": 0,
+      "height": 785,
+      "display": "block",
+      "position": "static"
+    },
+    {
+      "sel": ".attendance-print-sheet[data-print-active=\"true\"]",
+      "top": 0,
+      "height": 785,
+      "display": "block",
+      "position": "static"
+    },
+    {
+      "sel": ".attendance-print-block",
+      "top": 0,
+      "height": 785,
+      "display": "block",
+      "position": "static"
+    },
+    {
+      "sel": ".attendance-print-foot",
+      "top": 771,
+      "height": 14,
+      "display": "block",
+      "position": "static"
+    }
+  ],
+  "pdfPages": 1,
+  "mediaBox": "0 0 594.95996 841.91998"
+}

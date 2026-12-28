@@ -1,5 +1,10 @@
-import { collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, onSnapshot, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { db } from '../firebase';
+import {
+  LUNCH_HOURS,
+  LUNCH_START_HOUR,
+  shiftEndTimeForDate,
+} from '../config/workingHours';
 
 export const STANDARD_WORKERS = [
   'Md Robiul Islam', 'Md M U Sumon', 'Md Mojibor Rahman', 'Md Zakirul Islam', 'Mst Sarjina Akter',
@@ -38,25 +43,304 @@ export async function getWorkersFromFirestore() {
     .sort((a, b) => Number(a.workerId) - Number(b.workerId));
 }
 
-export function calculateOvertimeHours(inTime, outTime, standardShiftHours = 8) {
-  if (!outTime) return 0;
-  const [outHour, outMinute] = String(outTime).split(':').map(Number);
-  const overtimeMinutes = (outHour * 60 + outMinute) - (18 * 60 + 30);
-  return Math.max(0, Number((overtimeMinutes / 60).toFixed(2)));
+export function calculateOvertimeHours(inTime, outTime, standardShiftHours = 10, date = '') {
+  return calculateDailyAttendanceTotals([{ inTime, outTime }], date, standardShiftHours).overtimeHours;
 }
 
 export function calculateDutyHours(inTime, outTime) {
-  if (!inTime || !outTime) return 0;
-  const [inHour, inMinute] = String(inTime).split(':').map(Number);
-  const [outHour, outMinute] = String(outTime).split(':').map(Number);
-  const elapsedHours = ((outHour * 60 + outMinute) - (inHour * 60 + inMinute)) / 60;
-  return Math.max(0, Number((elapsedHours - 0.5).toFixed(2)));
+  return calculateDailyAttendanceTotals([{ inTime, outTime }]).netHours;
+}
+
+/**
+ * Parses a clock time to minutes from midnight, or `null` when it is not a valid time.
+ *
+ * Accepts `HH:MM` (with or without a leading zero) and a 12-hour reading ending in
+ * AM / PM (e.g. `12:00 AM`, `01:00 AM`, `7:55 PM`) so the same helper works no matter
+ * how the browser or an import hands the time over.
+ */
+export function timeToMinutes(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  const twelveHour = /^(\d{1,2}):([0-5]\d)\s*([AaPp])\s*[Mm]?\.?$/.exec(text);
+  if (twelveHour) {
+    const hour = Number(twelveHour[1]);
+    if (hour < 1 || hour > 12) return null;
+    const isPm = twelveHour[3].toLowerCase() === 'p';
+    return ((hour % 12) + (isPm ? 12 : 0)) * 60 + Number(twelveHour[2]);
+  }
+  const match = /^(\d{1,2}):([0-5]\d)$/.exec(text);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  if (hours > 23) return null;
+  return hours * 60 + Number(match[2]);
+}
+
+/** Minutes in a day — added to an end time that crosses midnight into the next day. */
+const MINUTES_PER_DAY = 24 * 60;
+
+/**
+ * A slot's start and END minute-of-day, where an end earlier than the start is read as
+ * the NEXT day (an overnight shift / OT, e.g. 08:00 → 01:00). Keeps the overnight
+ * rule in ONE place so duration, overlap and overtime all agree on it.
+ *
+ * Returns `null` when either time is missing / not a valid `HH:MM`.
+ */
+/**
+ * SHARED overnight duration helper used by form validation, the live slot-hours
+ * display, `+ Add Slot`, `Save Attendance` and the saved-slot summaries — for EVERY
+ * worker and EVERY department.
+ *
+ * - start / end are minutes from midnight.
+ * - When `endMinutes < startMinutes` (including `12:00 AM` / `00:00` or `01:00 AM`
+ *   after a daytime start like `07:55 AM` / `08:00 AM`) the end is read as the NEXT
+ *   day by adding `1440` minutes (`24 * 60`), so overnight OT is never rejected.
+ * - When the end time is missing / invalid the result is `null`.
+ *
+ * `overnight` is `true` only when the end actually continued into the next day.
+ */
+export function resolveSlotDuration(startTime, endTime) {
+  const start = timeToMinutes(startTime);
+  const end = timeToMinutes(endTime);
+  if (start === null || end === null) return null;
+  const overnight = end < start;
+  const endMinutes = overnight ? end + MINUTES_PER_DAY : end;
+  const minutes = endMinutes - start;
+  return {
+    startMinutes: start,
+    endMinutes,
+    overnight,
+    minutes,
+    hours: Number((minutes / 60).toFixed(2)),
+  };
+}
+
+/** True when the slot has a valid, later-than-start (overnight-aware) end time. */
+export function isValidSlotTimeRange(inTime, outTime) {
+  const duration = resolveSlotDuration(inTime, outTime);
+  return Boolean(duration && duration.minutes > 0);
+}
+
+function slotMinutes(inTime, outTime) {
+  const duration = resolveSlotDuration(inTime, outTime);
+  if (!duration) return null;
+  return { start: duration.startMinutes, end: duration.endMinutes };
+}
+
+export function calculateAttendanceSlotHours(inTime, outTime) {
+  const duration = resolveSlotDuration(inTime, outTime);
+  // Missing / invalid times, or an identical start and end (zero duration), are 0.
+  if (!duration || duration.minutes <= 0) return 0;
+  return duration.hours;
+}
+
+/**
+ * The day's overall Start / End from a set of slots.
+ *
+ * The Start is the earliest slot; the End is the slot that finishes LAST — measured
+ * on the overnight-aware end (so an 08:00 → 01:00 slot ends at 01:00 NEXT day and is
+ * later than an 18:30 same-day close, never clamped back to 18:30).
+ *
+ * Returns `{ inTime, outTime }` (both `''` when there are no usable slots).
+ */
+function daySpanFromSlots(slots = []) {
+  const valid = (Array.isArray(slots) ? slots : [])
+    .map((slot) => ({ slot, span: slotMinutes(slot?.inTime, slot?.outTime) }))
+    .filter(({ slot, span }) => slot && span && span.end > span.start);
+  if (!valid.length) return { inTime: '', outTime: '' };
+  const earliest = valid.reduce((best, current) => (
+    current.span.start < best.span.start ? current : best
+  ));
+  const latest = valid.reduce((best, current) => (
+    current.span.end > best.span.end ? current : best
+  ));
+  return { inTime: String(earliest.slot.inTime), outTime: String(latest.slot.outTime) };
+}
+
+function lunchBreakIsIncluded(slots) {
+  const lunchStart = LUNCH_START_HOUR * 60;
+  const lunchEnd = lunchStart + (LUNCH_HOURS * 60);
+  const intervals = slots
+    .map((slot) => slotMinutes(slot?.inTime, slot?.outTime))
+    .filter((span) => span && span.end > span.start)
+    .sort((left, right) => left.start - right.start);
+
+  let coveredUntil = lunchStart;
+  for (const interval of intervals) {
+    const start = Math.max(interval.start, lunchStart);
+    const end = Math.min(interval.end, lunchEnd);
+    if (end <= coveredUntil) continue;
+    if (start > coveredUntil) return false;
+    coveredUntil = end;
+    if (coveredUntil >= lunchEnd) return true;
+  }
+  return false;
+}
+
+function overtimeThresholdForDate(date, weekdayThreshold = 10) {
+  const key = String(date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return weekdayThreshold;
+  const parsed = new Date(`${key}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== key) {
+    return weekdayThreshold;
+  }
+  const day = parsed.getUTCDay();
+  return day === 0 || day === 6 ? 8 : 10;
+}
+
+/**
+ * The minutes worked strictly after the day's shift end (18:30 weekdays, 16:30 Sat/Sun).
+ *
+ * Overtime is measured from the CLOCK, not from the day's net hours: a Saturday that
+ * runs 08:00 → 16:45 has 8.00 net hours and 15 minutes of OT, which a "net − 8" rule
+ * would round away. The cutoff is exact — a slot ending AT 16:30 (or 18:30) is 0.00 OT,
+ * and only time past it counts. Overlapping slots are unioned first, so a second slot
+ * that covers the same minutes cannot be charged twice.
+ */
+function overtimeMinutesAfterShiftEnd(slots, date) {
+  const [endHour, endMinute] = shiftEndTimeForDate(date).split(':').map(Number);
+  const cutoff = endHour * 60 + endMinute;
+  const intervals = slots
+    .map((slot) => slotMinutes(slot?.inTime, slot?.outTime))
+    .filter((span) => span && span.end > span.start)
+    // A slot that runs past the shift close (or over midnight, where the end is on
+    // the next day) counts only the time after the cutoff.
+    .filter(({ end }) => end > cutoff)
+    .map(({ start, end }) => ({ start: Math.max(start, cutoff), end }))
+    .sort((left, right) => left.start - right.start);
+  let minutes = 0;
+  let coveredUntil = null;
+  intervals.forEach(({ start, end }) => {
+    const from = coveredUntil === null ? start : Math.max(start, coveredUntil);
+    if (end > from) minutes += end - from;
+    coveredUntil = coveredUntil === null ? end : Math.max(coveredUntil, end);
+  });
+  return minutes;
+}
+
+export function calculateDailyAttendanceTotals(slots = [], date = '', weekdayThreshold = 10) {
+  const safeSlots = Array.isArray(slots) ? slots : [];
+  const grossHours = safeSlots.reduce(
+    (total, slot) => total + calculateAttendanceSlotHours(slot?.inTime, slot?.outTime),
+    0,
+  );
+  const lunchDeduction = lunchBreakIsIncluded(safeSlots) ? LUNCH_HOURS : 0;
+  const netHours = Number(Math.max(0, grossHours - lunchDeduction).toFixed(2));
+  const overtimeThresholdHours = overtimeThresholdForDate(date, weekdayThreshold);
+  // Beyond the clock cutoff, the overtime is the time actually worked after it. A day
+  // with no usable times (a Leave, an Absent) falls back to the net-hours rule, so a
+  // record without a clock cannot invent OT it has no evidence for.
+  const hasClockTimes = safeSlots.some((slot) => timeToMinutes(slot?.inTime) !== null
+    && timeToMinutes(slot?.outTime) !== null);
+  const overtimeHours = hasClockTimes
+    ? Number((overtimeMinutesAfterShiftEnd(safeSlots, date) / 60).toFixed(2))
+    : Number(Math.max(0, netHours - overtimeThresholdHours).toFixed(2));
+  return { grossHours: Number(grossHours.toFixed(2)), lunchDeduction, netHours, overtimeThresholdHours, overtimeHours };
+}
+
+
+
+export function attendanceSlotsForRecord(record = {}) {
+  const safeRecord = record && typeof record === 'object' ? record : {};
+  // A Leave / Absent record never carries worked time — any leftover times on it are
+  // not slots, so they must never be turned into a phantom slot below.
+  if (['leave', 'absent'].includes(String(safeRecord.status || '').trim().toLowerCase())) {
+    return [];
+  }
+  const hasSlotsArray = Array.isArray(safeRecord.slots);
+  const storedSlots = hasSlotsArray ? safeRecord.slots : [];
+  // A record that carries a `slots` array is read from that array ONLY: an EMPTY
+  // array means the day has no slots, so a leftover top-level inTime/outTime must
+  // not be revived as a phantom slot. A true legacy record (no `slots` field at all)
+  // still reads its single top-level inTime/outTime.
+  const source = hasSlotsArray
+    ? storedSlots.filter((slot) => slot && typeof slot === 'object')
+    : (safeRecord.inTime && safeRecord.outTime
+      ? [{ department: safeRecord.department, inTime: safeRecord.inTime, outTime: safeRecord.outTime }]
+      : []);
+  return source.map((slot) => {
+    const inTime = String(slot?.inTime || slot?.startTime || '');
+    const outTime = String(slot?.outTime || slot?.endTime || '');
+    return {
+      department: String(slot?.department || ''),
+      inTime,
+      outTime,
+      hours: Number(slot?.hours ?? calculateAttendanceSlotHours(inTime, outTime)),
+    };
+  });
+}
+
+export function attendanceSlotRowsForRecords(records = []) {
+  const safeRecords = Array.isArray(records) ? records : [];
+  return safeRecords.flatMap((record) => {
+    if (!record || typeof record !== 'object') return [];
+    const savedSlots = attendanceSlotsForRecord(record);
+    const slots = savedSlots.length
+      ? savedSlots
+      : [{
+          department: record.department || '',
+          inTime: record.inTime || '',
+          outTime: record.outTime || '',
+        }];
+    return slots.map((slot, slotIndex) => ({
+      record,
+      slotIndex,
+      department: slot.department || '',
+      inTime: slot.inTime || '',
+      outTime: slot.outTime || '',
+      hours: calculateAttendanceSlotHours(slot.inTime, slot.outTime),
+    })).sort((left, right) => left.inTime.localeCompare(right.inTime) || left.slotIndex - right.slotIndex);
+  });
+}
+
+export function attendanceSlotOverlaps(slot, existingSlots = []) {
+  const span = slotMinutes(slot?.inTime, slot?.outTime);
+  if (!span || span.end <= span.start) return false;
+  const { start, end } = span;
+  return existingSlots.some((existing) => {
+    const other = slotMinutes(existing?.inTime, existing?.outTime);
+    if (!other || other.end <= other.start) return false;
+    // A same-day slot (00:30 → 02:00) can also collide with the TAIL of an overnight
+    // slot whose end lands on the next day (08:00 → 01:00), so the existing span is
+    // compared on both the day itself and the day after.
+    const overlaps = (aStart, aEnd, bStart, bEnd) => aStart < bEnd && bStart < aEnd;
+    return overlaps(start, end, other.start, other.end)
+      || overlaps(start, end, other.start - MINUTES_PER_DAY, other.end - MINUTES_PER_DAY)
+      || overlaps(start, end, other.start + MINUTES_PER_DAY, other.end + MINUTES_PER_DAY);
+  });
 }
 
 export function calculateLateMinutes(inTime) {
   if (!inTime) return 0;
   const [hours, minutes] = String(inTime).split(':').map(Number);
   return Math.max(0, (hours * 60 + minutes) - (8 * 60));
+}
+
+export function attendanceStatusForInTime(inTime, currentStatus = '') {
+  if (currentStatus === 'Absent' || currentStatus === 'Leave') return currentStatus;
+  return calculateLateMinutes(inTime) > 0 ? 'Late' : 'Present';
+}
+
+export function attendanceDayTotals(record = {}) {
+  const slots = attendanceSlotsForRecord(record);
+  const daySlots = slots.length
+    ? slots
+    : record?.inTime && record?.outTime
+      ? [{ inTime: record.inTime, outTime: record.outTime }]
+      : [];
+  const totals = calculateDailyAttendanceTotals(daySlots, record?.date || '');
+  return String(record?.status || '').toLowerCase() === 'absent'
+    ? { ...totals, overtimeHours: 0 }
+    : totals;
+}
+
+export function attendanceOvertimeHours(record = {}) {
+  if (String(record?.status || '').toLowerCase() === 'absent') return 0;
+  const slots = attendanceSlotsForRecord(record);
+  if (slots.length || (record?.inTime && record?.outTime)) {
+    return attendanceDayTotals(record).overtimeHours;
+  }
+  const stored = Number(record?.overtimeHours);
+  return Number.isFinite(stored) && stored > 0 ? Number(stored.toFixed(2)) : 0;
 }
 
 /**
@@ -95,9 +379,129 @@ export async function saveAttendanceRecord({ worker, department, date, inTime, o
     outTime: outTime || '',
     status,
     lateMinutes: calculateLateMinutes(inTime),
-    overtimeHours: calculateOvertimeHours(inTime, outTime),
+    overtimeHours: calculateOvertimeHours(inTime, outTime, 10, date),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
+  });
+}
+
+export async function saveAttendanceSlots({ worker, date, status, slots }) {
+  const additions = (Array.isArray(slots) ? slots : []).map((slot) => {
+    const safeSlot = slot && typeof slot === 'object' ? slot : {};
+    const inTime = String(safeSlot.inTime || safeSlot.startTime || '');
+    const outTime = String(safeSlot.outTime || safeSlot.endTime || '');
+    return {
+      department: String(safeSlot.department || '').trim(),
+      inTime,
+      outTime,
+      hours: calculateAttendanceSlotHours(inTime, outTime),
+    };
+  });
+  if (!worker?.workerId || !date || !additions.length) {
+    throw new Error('A worker, date, and at least one time slot are required.');
+  }
+  if (additions.some((slot) => !slot.department || !isValidSlotTimeRange(slot.inTime, slot.outTime) || slot.hours <= 0)) {
+    throw new Error('Each time slot needs a department and an end time after its start time.');
+  }
+
+  const dayQuery = query(
+    collection(db, 'attendance'),
+    where('workerId', '==', Number(worker.workerId)),
+    where('date', '==', date),
+  );
+  const querySnapshot = await getDocs(dayQuery);
+  const deterministicRef = doc(db, 'attendance', attendanceDocId(worker.workerId, date));
+  if (!deterministicRef) throw new Error('Could not create an attendance reference for this worker and date.');
+  const knownRefs = new Map();
+  (Array.isArray(querySnapshot?.docs) ? querySnapshot.docs : []).forEach((item) => {
+    const id = item?.id;
+    if (!id) return;
+    knownRefs.set(id, item?.ref || doc(db, 'attendance', id));
+  });
+  knownRefs.set(deterministicRef.id || attendanceDocId(worker.workerId, date), deterministicRef);
+
+  return runTransaction(db, async (transaction) => {
+    const snapshots = await Promise.all([...knownRefs.values()]
+      .filter(Boolean)
+      .map((ref) => transaction.get(ref)));
+    const availableRecords = snapshots
+      .filter((snapshot) => snapshot?.exists?.())
+      .map((snapshot) => ({
+        id: snapshot?.id,
+        ref: snapshot?.ref,
+        data: snapshot?.data?.() || {},
+      }))
+      .filter((record) => record.id && record.ref);
+    const deterministicId = deterministicRef.id || attendanceDocId(worker.workerId, date);
+    const deterministicRecord = availableRecords.find((record) => record.id === deterministicId);
+    if (deterministicRecord
+      && (Number(deterministicRecord.data?.workerId) !== Number(worker.workerId)
+        || String(deterministicRecord.data?.date || '') !== String(date))) {
+      const error = new Error('An attendance record already uses this worker and date key.');
+      error.code = 'attendance/record-conflict';
+      throw error;
+    }
+    const matchingRecords = availableRecords.filter((record) => (
+      Number(record.data?.workerId) === Number(worker.workerId)
+      && String(record.data?.date || '') === String(date)
+    ));
+
+    const savedSlots = matchingRecords.flatMap(({ data }) => attendanceSlotsForRecord(data));
+    const allSlots = [...savedSlots];
+    for (const slot of additions) {
+      if (attendanceSlotOverlaps(slot, allSlots)) {
+        const error = new Error('This time overlaps an existing slot for this worker on this date.');
+        error.code = 'attendance/slot-overlap';
+        throw error;
+      }
+      allSlots.push(slot);
+    }
+    if (matchingRecords.some(({ data }) => data.status === 'Absent')) {
+      const error = new Error('An absent attendance record cannot have time slots.');
+      error.code = 'attendance/status-conflict';
+      throw error;
+    }
+
+    matchingRecords.sort((left, right) => (
+      Number(right.id === deterministicId)
+      - Number(left.id === deterministicId)
+    ));
+    const current = matchingRecords[0];
+    const targetRef = current?.ref || deterministicRef;
+    if (!targetRef) throw new Error('Could not select an attendance record to update.');
+    const recordSlots = [
+      ...attendanceSlotsForRecord(current?.data || {}),
+      ...additions,
+    ];
+    const sortedSlots = [...allSlots].sort((left, right) => (
+      timeToMinutes(left.inTime) - timeToMinutes(right.inTime)
+    ));
+    // The record's overall Start / End come from the overnight-aware day span, so a
+    // slot closing at 01:00 the next day is kept as the End instead of being replaced
+    // by an earlier same-day clock time (which used to fall back to the 18:30 shift close).
+    const { inTime, outTime } = daySpanFromSlots(sortedSlots);
+    const departments = [...new Set(sortedSlots.map((slot) => slot.department).filter(Boolean))];
+    const now = serverTimestamp();
+    const record = {
+      userId: String(worker.workerId),
+      workerId: Number(worker.workerId),
+      userName: worker.name || current?.data.userName || '',
+      department: departments.join(', '),
+      date,
+      inTime,
+      outTime,
+      status: attendanceStatusForInTime(inTime, status === 'Leave' ? status : current?.data.status),
+      lateMinutes: calculateLateMinutes(inTime),
+      overtimeHours: calculateDailyAttendanceTotals(allSlots, date).overtimeHours,
+      slots: recordSlots,
+      updatedAt: now,
+    };
+    if (current) {
+      transaction.update(targetRef, record);
+    } else {
+      transaction.set(targetRef, { ...record, createdAt: now });
+    }
+    return { id: targetRef.id, ...current?.data, ...record };
   });
 }
 
@@ -109,8 +513,89 @@ export async function updateAttendanceRecord(recordId, { date, inTime, outTime, 
     status,
     department: department || '',
     lateMinutes: calculateLateMinutes(inTime),
-    overtimeHours: calculateOvertimeHours(inTime, outTime),
+    overtimeHours: calculateOvertimeHours(inTime, outTime, 10, date),
     updatedAt: serverTimestamp(),
+  });
+}
+
+function summarizeAttendanceSlots(slots, { date, status }) {
+  const sortedSlots = [...slots].sort((left, right) => (
+    timeToMinutes(left.inTime) - timeToMinutes(right.inTime)
+  ));
+  const { inTime, outTime } = daySpanFromSlots(sortedSlots);
+  const departments = [...new Set(sortedSlots.map((slot) => slot.department).filter(Boolean))];
+  const lateMinutes = calculateLateMinutes(inTime);
+  const dailyTotals = calculateDailyAttendanceTotals(slots, date);
+  return {
+    date,
+    status: attendanceStatusForInTime(inTime, status),
+    department: departments.join(', '),
+    inTime,
+    outTime,
+    lateMinutes,
+    overtimeHours: dailyTotals.overtimeHours,
+    slots: slots.map((slot) => ({
+      ...slot,
+      hours: calculateAttendanceSlotHours(slot.inTime, slot.outTime),
+    })),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function updateAttendanceSlot(recordId, slotIndex, { date, department, inTime, outTime, status }) {
+  const recordRef = doc(db, 'attendance', recordId);
+  return runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(recordRef);
+    if (!snapshot?.exists?.()) throw new Error('This attendance record no longer exists.');
+    const current = snapshot.data?.() || {};
+    const slots = attendanceSlotsForRecord(current);
+    if (!Array.isArray(current.slots) || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= slots.length) {
+      throw new Error('This time slot could not be found.');
+    }
+
+    const updatedSlot = {
+      ...slots[slotIndex],
+      department: String(department || '').trim(),
+      inTime: String(inTime || ''),
+      outTime: String(outTime || ''),
+    };
+    updatedSlot.hours = calculateAttendanceSlotHours(updatedSlot.inTime, updatedSlot.outTime);
+    if (!date || !updatedSlot.department || !isValidSlotTimeRange(updatedSlot.inTime, updatedSlot.outTime) || updatedSlot.hours <= 0) {
+      throw new Error('Each time slot needs a date, department, and end time after its start time.');
+    }
+    if (!status || status === 'Absent') {
+      throw new Error('A time slot cannot be saved with Absent status.');
+    }
+
+    const otherSlots = slots.filter((_, index) => index !== slotIndex);
+    if (attendanceSlotOverlaps(updatedSlot, otherSlots)) {
+      throw new Error('This time overlaps another slot for this worker on this date.');
+    }
+    const nextSlots = slots.map((slot, index) => (index === slotIndex ? updatedSlot : slot));
+    const summary = summarizeAttendanceSlots(nextSlots, { date, status });
+    transaction.update(recordRef, summary);
+    return { id: recordId, ...current, ...summary };
+  });
+}
+
+export async function deleteAttendanceSlot(recordId, slotIndex) {
+  const recordRef = doc(db, 'attendance', recordId);
+  return runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(recordRef);
+    if (!snapshot?.exists?.()) throw new Error('This attendance record no longer exists.');
+    const current = snapshot.data?.() || {};
+    const slots = attendanceSlotsForRecord(current);
+    if (!Array.isArray(current.slots) || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= slots.length) {
+      throw new Error('This time slot could not be found.');
+    }
+    if (slots.length === 1) {
+      transaction.delete(recordRef);
+      return null;
+    }
+    const nextSlots = slots.filter((_, index) => index !== slotIndex);
+    const summary = summarizeAttendanceSlots(nextSlots, { date: current.date, status: current.status });
+    transaction.update(recordRef, summary);
+    return { id: recordId, ...current, ...summary };
   });
 }
 
@@ -176,18 +661,34 @@ export async function getAttendanceFromFirestore() {
 }
 
 export function subscribeToAttendance(onData, onError) {
-  return onSnapshot(collection(db, 'attendance'), (snapshot) => {
-    onData(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
-  }, onError);
+  let off = () => {};
+  try {
+    off = onSnapshot(collection(db, 'attendance'), (snapshot) => {
+      onData(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
+    }, onError);
+  } catch (subscribeError) {
+    // A listener that cannot be opened (or a snapshot callback that throws) must not
+    // bubble out of the render that asked for it — the screen reports the failure and
+    // stays usable instead of the app going blank.
+    if (typeof onError === 'function') onError(subscribeError);
+  }
+  // Always a function: the caller detaches unconditionally on unmount.
+  return typeof off === 'function' ? off : () => {};
 }
 
 export function subscribeToWorkers(onData, onError) {
-  return onSnapshot(collection(db, 'workers'), (snapshot) => {
-    onData(snapshot.docs
-      .map((item) => ({ id: item.id, ...item.data() }))
-      .filter((worker) => worker.active !== false)
-      .sort((a, b) => Number(a.workerId) - Number(b.workerId)));
-  }, onError);
+  let off = () => {};
+  try {
+    off = onSnapshot(collection(db, 'workers'), (snapshot) => {
+      onData(snapshot.docs
+        .map((item) => ({ id: item.id, ...item.data() }))
+        .filter((worker) => worker.active !== false)
+        .sort((a, b) => Number(a.workerId) - Number(b.workerId)));
+    }, onError);
+  } catch (subscribeError) {
+    if (typeof onError === 'function') onError(subscribeError);
+  }
+  return typeof off === 'function' ? off : () => {};
 }
 
 // ---- Directory → Smart Attendance sync --------------------------------------
@@ -273,6 +774,18 @@ export async function renameWorkerAndAttendance({ workerId, name }) {
 
 export function isInMonth(dateValue, year, monthIndex) {
   if (!dateValue) return false;
-  const date = new Date(`${dateValue}T00:00:00`);
-  return date.getFullYear() === year && date.getMonth() === monthIndex;
+  const raw = String(dateValue).trim();
+  const yearNumber = Number(year);
+  const monthNumber = Number(monthIndex) + 1;
+  // Compared on the STORED "YYYY-MM-DD" string rather than through a Date. A stored date
+  // has no time and no zone, but `new Date('2026-11-01T00:00:00')` is local midnight, so
+  // on a machine in a different timezone the first or last day of a month could be counted
+  // into its neighbour — and then a month's table and that month's print-out disagreed.
+  // An unparseable value falls back to the Date path so nothing that used to work breaks.
+  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+    return raw.slice(0, 4) === String(yearNumber)
+      && Number(raw.slice(5, 7)) === monthNumber;
+  }
+  const date = new Date(raw);
+  return !Number.isNaN(date.getTime()) && date.getFullYear() === yearNumber && date.getMonth() === monthNumber - 1;
 }

@@ -1,0 +1,44 @@
+﻿url        http://localhost:5174/qa-hourly-colors.html?v=10
+http       200
+load       3404ms
+title      "QA — QC color field"
+bodyChars  1111
+patchright c:\Users\HR\.vscode\extensions\danielsanmedium.dscodegpt-3.24.81\standalone\
+browser    pinned Chromium  C:\Users\HR\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe
+text       ⏱️ Hourly Production Working Day + New Entry ⬇ Download Report NEW QC PRODUCT CHECK ENTRY ⏱️ Hourly Production One box per hour worked 📅 Daily Production One Full Day Output box 🏭 Total Line Output 
+script     {
+ "before": {
+  "colorBlock": false,
+  "checkType": ""
+ },
+ "after": {
+  "colorBlock": true,
+  "colorRect": {
+   "x": 402,
+   "y": 346,
+   "w": 353,
+   "h": 59
+  },
+  "orderNoRect": {
+   "x": 402,
+   "y": 273,
+   "w": 353,
+   "h": 55
+  },
+  "hoursRect": {
+   "x": 119,
+   "y": 346,
+   "w": 271,
+   "h": 49
+  },
+  "addColourButton": false,
+  "placeholders": [
+   "Navy\n×\nWhite\n×\n▾"
+  ]
+ }
+}
+
+console errors/warnings (1):
+  [error] Failed to load resource: the server responded with a status of 404 (Not Found)
+
+requests failed (0):

@@ -46,13 +46,33 @@ export function useCuttingSources() {
   const erp = useErpData();
 
   const sources = useMemo(() => ([
-    // The cutting entries themselves. Gated by the module that owns the form.
-    { key: 'cuttingEntries', collection: C.CUTTING_ENTRIES, pageSize: 500, needs: MODULE.PRODUCTION_CUTTING },
+    // The cutting entries themselves. Read from the same categorized path that
+    // CuttingEntry writes, and gated by the module that owns the form.
+    {
+      key: 'cuttingEntries',
+      collection: C.CUTTING_ENTRIES,
+      pageSize: 500,
+      needs: MODULE.PRODUCTION_CUTTING,
+      categorize: true,
+    },
     // The feeding events, for the "issued to sewing" side of the balance.
     { key: 'lineInputs', collection: C.LINE_INPUTS, pageSize: 500, needs: MODULE.LINE_INPUT },
     // Master data for the form's Order No dropdown and its auto-fill. Optional:
     // the form degrades to a free-text order number without it.
-    { key: 'orders', collection: C.ORDERS, pageSize: 200, needs: MODULE.ORDERS },
+    // The cutting role does not edit order masters, but it does need to read them
+    // for the Order / PO selector and its buyer, style and colour auto-fill.
+    { key: 'orders', collection: C.ORDERS, pageSize: 200, needs: MODULE.PRODUCTION_CUTTING },
+    { key: 'purchaseOrders', collection: C.PURCHASE_ORDERS, pageSize: 300, needs: MODULE.PRODUCTION_CUTTING },
+    { key: 'poLines', collection: C.PO_LINES, pageSize: 500, needs: MODULE.PRODUCTION_CUTTING },
+    { key: 'styles', collection: C.STYLES, pageSize: 300, needs: MODULE.PRODUCTION_CUTTING },
+    { key: 'colors', collection: C.COLORS, pageSize: 300, needs: MODULE.PRODUCTION_CUTTING },
+    { key: 'buyers', collection: C.BUYERS, pageSize: 300, needs: MODULE.PRODUCTION_CUTTING },
+    {
+      key: 'cuttingDailyReports',
+      collection: C.CUTTING_DAILY_REPORTS,
+      pageSize: 500,
+      needs: MODULE.PRODUCTION_CUTTING,
+    },
     { key: 'cuttingPlans', collection: C.CUTTING_PLANS, pageSize: 200, needs: MODULE.PRODUCTION_CUTTING },
   ].filter((s) => permissions.can(s.needs))), [permissions]);
   useEffect(() => {
@@ -84,6 +104,13 @@ export function useCuttingProduction(filters = {}) {
   const entries = erp.rows('cuttingEntries');
   const lineInputs = erp.rows('lineInputs');
   const orders = erp.rows('orders');
+  const legacyOrders = getData ? getData('order-model') : [];
+  const purchaseOrders = erp.rows('purchaseOrders');
+  const poLines = erp.rows('poLines');
+  const styles = erp.rows('styles');
+  const colors = erp.rows('colors');
+  const buyers = erp.rows('buyers');
+  const dailyReports = erp.rows('cuttingDailyReports');
   const cuttingPlans = erp.rows('cuttingPlans');
 
   // The legacy local `cutting-production` rows, migrated into the report's shape.
@@ -162,7 +189,8 @@ export function useCuttingProduction(filters = {}) {
 
   return {
     // raw rows
-    entries: allEntries, lineInputs, orders, cuttingPlans,
+    entries: allEntries, lineInputs, orders, legacyOrders, purchaseOrders, poLines,
+    styles, colors, buyers, dailyReports, cuttingPlans,
     // computed
     allRows, rows, kpis, wipFeed, byOrder,
     orderOptions, styleOptions,

@@ -140,6 +140,16 @@ describe('resolving the filters into one window and one order', () => {
 });
 
 describe('matching rows', () => {
+  it('filters a selected style by its exact order ID', () => {
+    const resolved = resolveReportFilters({
+      orderId: 'order-2',
+      orderNo: 'PO-1',
+      orderStyle: 'STY-1',
+    });
+    expect(matchesReportFilters({ orderId: 'order-2', order_no: 'PO-1', style: 'STY-1' }, resolved)).toBe(true);
+    expect(matchesReportFilters({ orderId: 'order-1', order_no: 'PO-1', style: 'STY-1' }, resolved)).toBe(false);
+  });
+
   it('filters by Order No ALONE, with no dates required', () => {
     const rows = [
       ROW({ id: 1, order_no: 'PO-104', date: '2026-01-05' }),
@@ -229,16 +239,16 @@ describe('matching rows', () => {
 describe('the Order dropdown options', () => {
   it('carries ACTIVE and ARCHIVED orders alike', () => {
     const options = reportOrderOptions([
-      { order_no: 'PO-1', style: 'STY-1', buyer: 'H&M', status: 'Production' },
-      { order_no: 'PO-2', style: 'STY-2', buyer: 'Zara', status: 'Shipped' },
-      { order_no: 'PO-3', style: 'STY-3', buyer: 'Gap', status: 'Completed' },
-      { order_no: 'PO-4', style: 'STY-4', buyer: 'M&S', status: 'Archived' },
+      { id: 'id-1', order_no: 'PO-1', style: 'STY-1', buyer: 'H&M', status: 'Production' },
+      { id: 'id-2', order_no: 'PO-2', style: 'STY-2', buyer: 'Zara', status: 'Shipped' },
+      { id: 'id-3', order_no: 'PO-3', style: 'STY-3', buyer: 'Gap', status: 'Completed' },
+      { id: 'id-4', order_no: 'PO-4', style: 'STY-4', buyer: 'M&S', status: 'Archived' },
     ], []);
     // The brief's requirement: archived orders are still selectable.
-    expect(options.map((o) => o.value)).toEqual(['PO-1', 'PO-2', 'PO-3', 'PO-4']);
-    expect(options.find((o) => o.value === 'PO-2').archived).toBe(true);
-    expect(options.find((o) => o.value === 'PO-4').archived).toBe(true);
-    expect(options.find((o) => o.value === 'PO-1').archived).toBe(false);
+    expect(options.map((o) => o.value)).toEqual(['id-1', 'id-2', 'id-3', 'id-4']);
+    expect(options.find((o) => o.value === 'id-2').archived).toBe(true);
+    expect(options.find((o) => o.value === 'id-4').archived).toBe(true);
+    expect(options.find((o) => o.value === 'id-1').archived).toBe(false);
   });
 
   it('keeps an order number that survives only on a production row', () => {
@@ -248,22 +258,33 @@ describe('the Order dropdown options', () => {
       [{ order_no: 'PO-1', style: 'STY-1' }],
       [ROW({ order_no: 'PO-OLD', style: 'STY-OLD' })],
     );
-    expect(options.map((o) => o.value)).toEqual(['PO-1', 'PO-OLD']);
+    expect(options.map((o) => o.orderNo)).toEqual(['PO-1', 'PO-OLD']);
   });
 
   it('does not duplicate an order present in both sources', () => {
     const options = reportOrderOptions(
       [{ order_no: 'PO-1', style: 'STY-1' }],
-      [ROW({ order_no: 'PO-1' })],
+      [ROW({ order_no: 'PO-1', style: 'STY-1' })],
     );
     expect(options).toHaveLength(1);
   });
 
   it('labels an option with the order number, style and buyer', () => {
     const [option] = reportOrderOptions([{ order_no: 'PO-104', style: 'STY-1001', buyer: 'H&M' }], []);
-    expect(option.label).toContain('PO-104');
-    expect(option.label).toContain('STY-1001');
-    expect(option.label).toContain('H&M');
+    expect(option.label).toBe('STY-1001');
+    expect(option.style).toBe('STY-1001');
+    expect(option.orderNo).toBe('PO-104');
+  });
+
+  it('uses record IDs and disambiguates duplicate styles', () => {
+    const options = reportOrderOptions([
+      { id: 'one', order_no: 'PO-1', style: 'STY-1' },
+      { id: 'two', order_no: 'PO-2', style: 'STY-1' },
+    ], []);
+    expect(options.map(({ value, label }) => ({ value, label }))).toEqual([
+      { value: 'one', label: 'STY-1 — PO-1' },
+      { value: 'two', label: 'STY-1 — PO-2' },
+    ]);
   });
 
   it('falls back to the bare order number when nothing else is known', () => {
@@ -274,7 +295,7 @@ describe('the Order dropdown options', () => {
     const options = reportOrderOptions([
       { order_no: 'PO-10' }, { order_no: 'PO-9' }, { order_no: 'PO-100' },
     ], []);
-    expect(options.map((o) => o.value)).toEqual(['PO-9', 'PO-10', 'PO-100']);
+    expect(options.map((o) => o.orderNo)).toEqual(['PO-9', 'PO-10', 'PO-100']);
   });
 
   it('skips a master row with no order number', () => {

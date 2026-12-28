@@ -47,6 +47,9 @@ export const C = {
   // This is the record the Cutting Report aggregates and the figure the sewing
   // line's WIP is fed from.
   CUTTING_ENTRIES: 'cuttingEntries',
+  // Daily Cutting Production Report — ONE document per day: the header, the day's
+  // production-results rows and tomorrow's plan. See config/cuttingDailyReport.js.
+  CUTTING_DAILY_REPORTS: 'cuttingDailyReports',
   // Cutting → Sewing feeding: the fabric / bundle quantity a line receives.
   LINE_INPUTS: 'lineInputs',
 
@@ -55,6 +58,11 @@ export const C = {
   INLINE_QC: 'inlineQc',
   END_LINE_QC: 'endLineQc',
   FINAL_INSPECTIONS: 'finalInspections',
+  // Rework tracking: one document per repair job against an inspection.
+  REWORK_JOBS: 'reworkJobs',
+  // The Quality Management module's own configuration — one document holding
+  // the alert thresholds and the default AQL plan. See config/qualityEngine.js.
+  QUALITY_SETTINGS: 'qualitySettings',
 
   // Inventory / procurement
   STORES: 'stores',
@@ -302,6 +310,13 @@ export const SCHEMA = {
     uniqueKey: 'orderNo',
     fields: [
       F('orderNo', 'Order No', 'text', { required: true, unique: true }),
+      F('poNo', 'PO Number', 'text'),
+      F('modelNo', 'Model Number', 'text'),
+      F('modelName', 'Model Name', 'text'),
+      F('workType', 'Work Type / Product Description', 'text'),
+      F('productType', 'Pants Type / Product Category', 'select', {
+        options: ['Pants', 'Shorts', 'Trousers', 'Jeans', 'Leggings', 'Other'],
+      }),
       F('buyerId', 'Buyer', 'ref:BUYERS', { required: true }),
       F('orderDate', 'Order Date', 'date', { required: true }),
       F('deliveryDate', 'Delivery Date', 'date', { required: true }),
@@ -311,7 +326,7 @@ export const SCHEMA = {
         options: Object.values(ORDER_STATUS),
         default: ORDER_STATUS.NEW,
       }),
-      F('totalQty', 'Total Qty', 'number', { required: true, min: 1 }),
+      F('totalQty', 'PO Qty', 'number', { required: true, min: 1 }),
       F('totalValue', 'Total Value', 'number', { min: 0 }),
       F('currency', 'Currency', 'text', { default: 'USD' }),
       F('remarks', 'Remarks', 'textarea'),
@@ -526,6 +541,48 @@ export const SCHEMA = {
     ],
   },
 
+  // ---- Daily Cutting Production Report --------------------------------------
+  // ONE document per day. `results` and `plan` are the two dynamic tables; their
+  // totals are stored alongside them (see toRecord in config/cuttingDailyReport.js)
+  // so a past report prints the figures that were true when it was filed.
+  [C.CUTTING_DAILY_REPORTS]: {
+    label: 'Daily Cutting Production Report',
+    icon: '✂️',
+    fields: [
+      F('date', 'Date', 'date', { required: true }),
+      F('reportNo', 'Report Number', 'text'),
+      F('factory', 'Factory', 'text'),
+      F('department', 'Department', 'text'),
+      F('shift', 'Shift', 'select', { options: ['Day', 'Night'] }),
+      F('total_persons', 'Total Persons', 'number', { default: 0, min: 0 }),
+      F('supervisor', 'Supervisor Name', 'text', { required: true }),
+      F('preparedBy', 'Prepared By', 'text'),
+      F('preparedByUid', 'Prepared By User', 'text'),
+      F('workingHours', 'Working Hours', 'number', { min: 0 }),
+      F('remarks', 'General Remarks', 'textarea'),
+      F('status', 'Workflow Status', 'select', {
+        options: ['Draft', 'Submitted', 'Approved', 'Rejected'],
+        default: 'Draft',
+      }),
+      F('approvalStatus', 'Approval Status', 'text'),
+      F('submittedBy', 'Submitted By', 'text'),
+      F('submittedAt', 'Submitted At', 'text'),
+      F('approvedBy', 'Approved By', 'text'),
+      F('approvedAt', 'Approved At', 'text'),
+      F('rejectionReason', 'Rejection Reason', 'textarea'),
+      F('approvalHistory', 'Approval History', 'json'),
+      F('revisionOf', 'Revision Of', 'text'),
+      F('revisionNumber', 'Revision Number', 'number', { min: 0 }),
+      F('results', 'Production Results', 'json'),
+      F('planDate', 'Plan Date', 'date'),
+      F('plan_summary', 'Plan Summary', 'text'),
+      F('plan_total', 'Total Plan', 'number', { default: 0, min: 0 }),
+      F('plan', 'Plan for Tomorrow', 'json'),
+      F('signature', 'Supervisor Signature', 'text'),
+      F('totals', 'Totals', 'json'),
+    ],
+  },
+
   [C.LINE_INPUTS]: {
     label: 'Line Input',
     icon: '🧺',
@@ -572,16 +629,26 @@ export const SCHEMA = {
     ],
   },
 
+  // ---- The central defect library ------------------------------------------
+  // `code` is the defect's own identity (ST-OPSE): it is what an inspection row
+  // stores, so renaming a defect does not detach its history.
   [C.DEFECT_CATEGORIES]: {
     label: 'Defect Category',
     icon: '🐞',
     fields: [
-      F('name', 'Defect', 'text', { required: true }),
+      F('code', 'Defect Code', 'text', { required: true }),
+      F('name', 'Defect Name', 'text', { required: true }),
       F('category', 'Category', 'select', {
-        options: ['Stitching', 'Measurement', 'Fabric', 'Accessory', 'Color', 'Finishing', 'Packing', 'Other'],
-        default: 'Stitching',
+        options: [
+          'stitching', 'fabric', 'measurement', 'trimming',
+          'printing', 'embroidery', 'finishing', 'packing',
+        ],
+        default: 'stitching',
       }),
       F('severity', 'Severity', 'select', { options: ['Minor', 'Major', 'Critical'], default: 'Major' }),
+      F('description', 'Description', 'textarea'),
+      F('referenceImage', 'Reference Image', 'text'),
+      F('corrective', 'Corrective Action', 'textarea'),
       F('dhUnit', 'DHU Weight', 'number', { default: 1, min: 0 }),
       F('active', 'Active', 'boolean', { default: true }),
     ],
@@ -592,7 +659,12 @@ export const SCHEMA = {
     icon: '🔍',
     fields: [
       F('date', 'Date', 'date', { required: true }),
-      F('lineId', 'Line', 'ref:PRODUCTION_LINES', { required: true }),
+      // `lineId` is the ERP foreign key, filled from the line master when the
+      // name resolves. It is NOT required: the inspection form collects the line
+      // as the floor spells it (`line`, below), and a factory whose ERP line
+      // master is not populated yet must still be able to record a check. The
+      // required field is the label, which every reader prints.
+      F('lineId', 'Line', 'ref:PRODUCTION_LINES'),
       F('poId', 'PO', 'ref:PURCHASE_ORDERS'),
       F('styleId', 'Style', 'ref:STYLES'),
       F('inspectorId', 'Inspector', 'ref:EMPLOYEES'),
@@ -601,6 +673,33 @@ export const SCHEMA = {
       F('reworkQty', 'Rework', 'number', { default: 0, min: 0 }),
       F('rejectQty', 'Reject', 'number', { default: 0, min: 0 }),
       F('defectType', 'Defect Type', 'ref:DEFECT_CATEGORIES'),
+      // ---- Quality Management module fields ----
+      // The operations and piece counts an inline check is recorded against. The
+      // multi-defect rows live in `defects` (a JSON list), so a garment carrying
+      // three faults is recorded once and its DHU is right.
+      F('orderNo', 'Order Number', 'text'),
+      F('operation', 'Operation Name', 'text'),
+      F('operatorId', 'Operator ID', 'text'),
+      F('shift', 'Shift', 'text'),
+      F('buyer', 'Buyer', 'text'),
+      F('style', 'Style', 'text'),
+      F('poNo', 'PO Number', 'text'),
+      F('poQty', 'PO Qty', 'number', { default: 0, min: 0 }),
+      F('modelNo', 'Model Number', 'text'),
+      F('modelName', 'Model Name', 'text'),
+      F('workType', 'Work Type / Product Description', 'text'),
+      F('productType', 'Pants Type / Product Category', 'text'),
+      // Not required: an order that names no line is inspected without one. The
+      // form enforces the line only when the selected order carries it.
+      F('line', 'Production Line', 'text'),
+      F('department', 'Department', 'text'),
+      F('inspector', 'QC Inspector', 'text'),
+      F('passedQty', 'Passed Qty', 'number', { default: 0, min: 0 }),
+      F('defectOccurrences', 'Defect Occurrences', 'number', { default: 0, min: 0 }),
+      F('defects', 'Defects', 'json'),
+      F('photos', 'Defect Photos', 'json'),
+      F('status', 'Status', 'text', { default: 'Pending' }),
+      F('inspectionType', 'Inspection Type', 'text', { default: 'inline' }),
       F('remarks', 'Remarks', 'textarea'),
     ],
   },
@@ -610,7 +709,9 @@ export const SCHEMA = {
     icon: '🔎',
     fields: [
       F('date', 'Date', 'date', { required: true }),
-      F('lineId', 'Line', 'ref:PRODUCTION_LINES', { required: true }),
+      // See INLINE_QC: the label is required, the foreign key is filled when the
+      // line master can resolve it.
+      F('lineId', 'Line', 'ref:PRODUCTION_LINES'),
       F('poId', 'PO', 'ref:PURCHASE_ORDERS'),
       F('inspectorId', 'Inspector', 'ref:EMPLOYEES'),
       F('checkedQty', 'Checked Qty', 'number', { required: true, min: 1 }),
@@ -618,6 +719,28 @@ export const SCHEMA = {
       F('failedQty', 'Failed Qty', 'number', { default: 0, min: 0 }),
       F('reworkQty', 'Rework', 'number', { default: 0, min: 0 }),
       F('rejectQty', 'Reject', 'number', { default: 0, min: 0 }),
+      // ---- Quality Management module fields ----
+      F('totalOutput', 'Total Output', 'number', { default: 0, min: 0 }),
+      F('department', 'Department', 'text'),
+      F('buyer', 'Buyer', 'text'),
+      F('style', 'Style', 'text'),
+      F('poNo', 'PO Number', 'text'),
+      F('orderNo', 'Order Number', 'text'),
+      F('poQty', 'PO Qty', 'number', { default: 0, min: 0 }),
+      F('modelNo', 'Model Number', 'text'),
+      F('modelName', 'Model Name', 'text'),
+      F('workType', 'Work Type / Product Description', 'text'),
+      F('productType', 'Pants Type / Product Category', 'text'),
+      // See INLINE_QC: the line is optional, because an order may name none.
+      F('line', 'Production Line', 'text'),
+      F('inspector', 'QC Inspector', 'text'),
+      F('result', 'Inspection Result', 'select', {
+        options: Object.values(QC_RESULT),
+        default: QC_RESULT.PENDING,
+      }),
+      F('status', 'Status', 'text', { default: 'Pending' }),
+      F('inspectionType', 'Inspection Type', 'text', { default: 'endline' }),
+      F('remarks', 'Remarks', 'textarea'),
     ],
   },
 
@@ -633,6 +756,81 @@ export const SCHEMA = {
       F('result', 'Result', 'select', { options: Object.values(QC_RESULT), required: true }),
       F('defectsFound', 'Defects Found', 'number', { default: 0, min: 0 }),
       F('comments', 'Comments', 'textarea'),
+      // ---- Quality Management module fields: the AQL inspection plan ----
+      F('buyer', 'Buyer', 'text'),
+      F('style', 'Style', 'text'),
+      F('poNo', 'PO Number', 'text'),
+      F('orderNo', 'Order Number', 'text'),
+      F('poQty', 'PO Qty', 'number', { default: 0, min: 0 }),
+      F('modelNo', 'Model Number', 'text'),
+      F('modelName', 'Model Name', 'text'),
+      F('workType', 'Work Type / Product Description', 'text'),
+      F('productType', 'Pants Type / Product Category', 'text'),
+      F('color', 'Color', 'text'),
+      F('size', 'Size', 'text'),
+      F('orderQty', 'Order Qty', 'number', { default: 0, min: 0 }),
+      F('inspectionQty', 'Inspection Qty', 'number', { default: 0, min: 0 }),
+      F('inspectionLevel', 'Inspection Level', 'select', { options: ['I', 'II', 'III'], default: 'II' }),
+      F('codeLetter', 'Code Letter', 'text'),
+      F('criticalDefects', 'Critical Defects', 'number', { default: 0, min: 0 }),
+      F('majorDefects', 'Major Defects', 'number', { default: 0, min: 0 }),
+      F('minorDefects', 'Minor Defects', 'number', { default: 0, min: 0 }),
+      F('acceptNumber', 'Acceptance Number', 'number', { default: 0, min: 0 }),
+      F('rejectNumber', 'Rejection Number', 'number', { default: 0, min: 0 }),
+      F('inspector', 'QC Inspector', 'text'),
+      F('status', 'Status', 'text', { default: 'Pending' }),
+      F('inspectionType', 'Inspection Type', 'text', { default: 'final' }),
+    ],
+  },
+
+  // ---- Rework -----------------------------------------------------------------
+  // One document per repair job against an inspection. `pending` is derived (rework
+  // qty − re-inspected), so it is not stored twice and cannot disagree.
+  [C.REWORK_JOBS]: {
+    label: 'Rework Job',
+    icon: '🛠️',
+    fields: [
+      F('rework_id', 'Rework ID', 'text', { required: true, unique: true }),
+      F('original_inspection_id', 'Original Inspection ID', 'text', { required: true }),
+      F('inspection_type', 'Inspection Type', 'text'),
+      F('date', 'Date', 'date', { required: true }),
+      F('buyer', 'Buyer', 'text'),
+      F('style', 'Style', 'text'),
+      F('poNo', 'PO Number', 'text'),
+      F('line', 'Production Line', 'text'),
+      F('defect_type', 'Defect Type', 'text', { required: true }),
+      F('department', 'Assigned Department', 'select', {
+        options: ['Sewing', 'Cutting', 'Finishing', 'Washing', 'Packing', 'Store'],
+        default: 'Sewing',
+      }),
+      F('operator', 'Responsible Operator', 'text'),
+      F('rework_qty', 'Rework Quantity', 'number', { required: true, min: 1 }),
+      F('reinspected_qty', 'Re-inspected Quantity', 'number', { default: 0, min: 0 }),
+      F('passed_qty', 'Rework Pass Quantity', 'number', { default: 0, min: 0 }),
+      F('status', 'Rework Status', 'select', {
+        options: ['Pending', 'In Progress', 'Completed', 'Rejected'],
+        default: 'Pending',
+      }),
+      F('remarks', 'Remarks', 'textarea'),
+    ],
+  },
+
+  // ---- Quality settings -----------------------------------------------------
+  // A single configuration document. Kept in one place so the thresholds an
+  // alert is judged against are the ones the Quality Settings tab saved.
+  [C.QUALITY_SETTINGS]: {
+    label: 'Quality Settings',
+    icon: '⚙️',
+    fields: [
+      F('name', 'Profile Name', 'text', { required: true, default: 'Default' }),
+      F('defectRateLimit', 'Defect Rate Alert Limit (%)', 'number', { default: 5, min: 0 }),
+      F('dhuLimit', 'DHU Alert Limit', 'number', { default: 8, min: 0 }),
+      F('fpyFloor', 'First Pass Yield Floor (%)', 'number', { default: 90, min: 0 }),
+      F('reworkOverdueDays', 'Rework Overdue After (days)', 'number', { default: 3, min: 0 }),
+      F('repeatedDefectCount', 'Repeated Defect Threshold', 'number', { default: 3, min: 1 }),
+      F('criticalDefectLimit', 'Critical Defect Alert At', 'number', { default: 1, min: 1 }),
+      F('defaultAql', 'Default AQL Level', 'select', { options: ['0.65', '1.0', '1.5', '2.5', '4.0', '6.5'], default: '2.5' }),
+      F('defaultInspectionLevel', 'Default Inspection Level', 'select', { options: ['I', 'II', 'III'], default: 'II' }),
     ],
   },
 

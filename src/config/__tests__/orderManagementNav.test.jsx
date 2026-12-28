@@ -104,4 +104,14 @@ describe('Order Management tab host', () => {
     expect(html).toContain('role="tabpanel"');
     expect(html).toContain('aria-controls="om-panel-list"');
   });
+
+  it('does not repeat the page title the drawer already shows', () => {
+    // The drawer names this destination "Order Management"; a heading repeating it
+    // put the same words twice on one screen.
+    const html = renderTabs();
+    expect(html).not.toContain('📑 Order Management');
+    expect(html).not.toContain('<h2');
+    // The tab bar still names the three views.
+    expect(html).toContain('Order List');
+  });
 });

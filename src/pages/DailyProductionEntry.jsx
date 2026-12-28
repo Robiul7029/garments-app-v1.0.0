@@ -8,13 +8,14 @@ import {
   computeDailySummary,
   buildDailyProductionRecord,
   emptyHourly,
+  employeeOptions as buildEmployeeOptions,
 } from '../config/dailyProductionForm';
 import { downloadDailyProductionWorkbook } from '../utils/dailyProductionExcel';
 import {
   COLLECTIONS,
-  selectableOrders,
-  orderLabel,
-  findOrderByStyle,
+  styleSelectorOptions,
+  findOrderBySelection,
+  findOrderForRecord,
   processNamesForStyle,
   operationsForStyle,
   splitValues,
@@ -65,14 +66,15 @@ export default function DailyProductionEntry({ item, category }) {
   const capacityRecords = getData(CAPACITY_COLLECTION);
 
   const orderOptions = useMemo(
-    () => selectableOrders(orders).map((o) => ({
-      value: o.style || o.order_no,
-      label: orderLabel(o),
-      hint: [o.buyer, o.color, o.qty ? `${o.qty} pcs` : ''].filter(Boolean).join(' · '),
-      order: o,
-    })),
+    () => styleSelectorOptions(orders),
     [orders],
   );
+
+  // The Employee box offers the COMPLETE roster — both the ID'd directory and the
+  // legacy name list — not just whoever happens to be on the picked order. The
+  // current value is folded in so an edit of an old entry keeps its name.
+  const employeeDirectory = getData('employee-directory');
+  const employeeNames = getData('employees');
 
   // The pre-fill target is read once from the URL. Reading it in the initialiser
   // (rather than an effect) means the form mounts already scrolled and focused,
@@ -106,14 +108,19 @@ export default function DailyProductionEntry({ item, category }) {
   const [notice, setNotice] = useState('');
   const [detailRow, setDetailRow] = useState(null);
 
+  const employeeOptions = useMemo(
+    () => buildEmployeeOptions(employeeDirectory, employeeNames, formValues.employee),
+    [employeeDirectory, employeeNames, formValues.employee],
+  );
+
   /**
    * The order context for the style currently on the form, and the operations its
    * uploaded sheet defines. Both are needed together — the operation list and the
    * capacity record are looked up by the same style/order pair.
    */
   const currentOrder = useMemo(
-    () => findOrderByStyle(orders, formValues.style) || {},
-    [orders, formValues.style],
+    () => findOrderForRecord(orders, formValues) || {},
+    [orders, formValues],
   );
 
   const currentOperations = useMemo(
@@ -229,8 +236,11 @@ export default function DailyProductionEntry({ item, category }) {
    * Everything the picker fills stays EDITABLE: an order gives the starting values,
    * and the supervisor may correct any of them for the day actually being recorded.
    */
-  function handleSelectOrder(style, option, prefill) {
-    const nextOrderNo = prefill.order_no || '';
+  function handleSelectOrder(orderId, option, prefill) {
+    const order = option?.order || findOrderBySelection(orders, orderId);
+    if (!order) return;
+    const style = order.style || order.styleNo || prefill.style || '';
+    const nextOrderNo = prefill.order_no || order.order_no || order.orderNo || '';
     // Changing the style invalidates processes picked against the previous one, and
     // a stale SMV would misprice the day's efficiency — so the chosen processes are
     // kept only when the new style's sheet also lists them.
@@ -245,7 +255,10 @@ export default function DailyProductionEntry({ item, category }) {
       return {
         ...prevValues,
         ...prefill,
+        orderId: order.id ?? order.orderId ?? orderId,
+        order_id: order.id ?? order.orderId ?? orderId,
         style,
+        styleNo: style,
         order_no: nextOrderNo,
         // Hours and manpower default from the style's saved capacity, but a value
         // the supervisor has already typed is never overwritten.
@@ -363,9 +376,10 @@ export default function DailyProductionEntry({ item, category }) {
           actionLabel={editingId ? 'Save Changes' : 'Save Entry'}
           focusHour={focusHour}
           // Order Management integration: the picker, the prefill and the
-          // per-style operation dropdown.
+          // per-style operation dropdown, plus the full employee roster.
           orderOptions={orderOptions}
           processOptions={processOptions}
+          employeeOptions={employeeOptions}
           onSelectOrder={handleSelectOrder}
           onSelectProcess={handleSelectProcess}
           capacity={currentCapacity}

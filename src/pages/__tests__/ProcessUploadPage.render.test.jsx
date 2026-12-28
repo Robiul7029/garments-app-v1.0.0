@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DataContext } from '../../context/DataContext';
 import { PermissionContext } from '../../context/PermissionContext';
-import ProcessUploadPage from '../../pages/ProcessUploadPage';
+import ProcessUploadPage, { savedPlanForSheet } from '../../pages/ProcessUploadPage';
 
 /**
  * The Uploaded Sheets table's Actions column.
@@ -117,5 +117,58 @@ describe('the uploaded sheets table', () => {
     });
     expect(html).toContain('Uploaded sheets (2)');
     expect((html.match(/ps-row-actions/g) || [])).toHaveLength(2);
+  });
+});
+
+describe('the capacity and target module', () => {
+  it('shows the plan ONCE — the duplicate Capacity & Target card is gone', () => {
+    const html = render();
+    // The single planning card is the Smart Line Balancing section.
+    expect(html).toContain('Smart Line Balancing');
+    // The removed panel's own heading, prompt and master-save button must not
+    // reappear: they duplicated the targets this section already calculates.
+    expect(html).not.toContain('Capacity &amp; Target Calculation');
+    expect(html).not.toContain('calculate its capacity');
+    expect(html).not.toContain('Save targets for this style');
+  });
+});
+
+describe('the saved plan a restored sheet reports', () => {
+  const SAVED_SHEET = {
+    id: 10,
+    style: 'STY-1001',
+    order_no: 'PO-105',
+    fileName: 'breakdown.xlsx',
+    uploadedAt: '2026-11-01',
+    totalSmv: 38,
+    manpower: 38,
+    workingHours: 10,
+    efficiency: 100,
+    targetBuffer: 0,
+    lineBalancingSavedAt: '2026-11-12T14:25:00.000Z',
+    operations: [
+      { operation: 'Rin facing', machine: '', section: '', smv: 0.437 },
+      { operation: 'Front coin seam', machine: '', section: '', smv: 0.524 },
+    ],
+  };
+
+  it('is reported saved when the sheet carries a save stamp', () => {
+    // This is the rule the SAVE / EDIT toggle hangs off. After a refresh the page
+    // restores the remembered sheet; if it holds a stamp, the section must come up
+    // LOCKED with Edit, not "Not saved yet" with a live Save.
+    const result = savedPlanForSheet(SAVED_SHEET);
+    expect(result.savedAt).toBe('2026-11-12T14:25:00.000Z');
+    expect(result.savedPlan).toMatchObject({ manpower: 38, workingHours: 10, efficiency: 100, operationCount: 2 });
+  });
+
+  it('is NOT reported saved for a sheet that was never balanced', () => {
+    // The stamp is what says "written". Without it the section opens editable, however
+    // many figures the sheet happens to carry.
+    const result = savedPlanForSheet({ id: 'sheet-2', style: 'STY-2', totalSmv: 12, operations: [] });
+    expect(result.savedAt).toBe('');
+  });
+
+  it('is empty when no sheet is on screen', () => {
+    expect(savedPlanForSheet(null)).toEqual({ savedAt: '', savedPlan: null });
   });
 });

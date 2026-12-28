@@ -8,6 +8,7 @@ import {
   initializeFirestore,
   onSnapshotsInSync,
 } from "firebase/firestore";
+import { getStorage } from "firebase/storage";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCRPw1FC8bzBGwkIOiMkj68Y8Ar78jxYKQ",
@@ -45,6 +46,15 @@ function createFirestore() {
 }
 
 export const db = createFirestore();
+
+/**
+ * Firebase Storage — where inspection proof photos (defect photos) are uploaded.
+ *
+ * The images are NOT stored inside the Firestore record any more: each upload
+ * returns a download URL, and that URL is what the inspection carries. See
+ * `services/defectPhotos.js` for the compress-then-upload path.
+ */
+export const storage = getStorage(app);
 
 // Strict session persistence: the Firebase auth token is kept in memory / sessionStorage
 // only. Closing the tab, closing the browser, or exiting the app therefore ends the

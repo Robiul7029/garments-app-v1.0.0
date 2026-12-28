@@ -1,0 +1,88 @@
+{
+  "docHeight": 796,
+  "printable": 1017,
+  "paintedTitles": 1,
+  "visibleSheets": 1,
+  "boxes": [
+    {
+      "sel": ".app-shell",
+      "top": 0,
+      "height": 796,
+      "display": "flex"
+    },
+    {
+      "sel": ".app-body",
+      "top": 0,
+      "height": 796,
+      "display": "flex"
+    },
+    {
+      "sel": ".app-content",
+      "top": 0,
+      "height": 796,
+      "display": "block"
+    },
+    {
+      "sel": ".module",
+      "top": 0,
+      "height": 785,
+      "display": "block"
+    },
+    {
+      "sel": ".module-header",
+      "top": 0,
+      "height": 0,
+      "display": "none"
+    },
+    {
+      "sel": ".entry-form",
+      "top": 0,
+      "height": 0,
+      "display": "none"
+    },
+    {
+      "sel": ".attendance-accordion",
+      "top": 0,
+      "height": 0,
+      "display": "none"
+    },
+    {
+      "sel": ".attendance-modal-backdrop",
+      "top": 0,
+      "height": 785,
+      "display": "block"
+    },
+    {
+      "sel": ".attendance-modal",
+      "top": 0,
+      "height": 785,
+      "display": "block"
+    },
+    {
+      "sel": ".attendance-print-sheet[data-print-active=\"true\"]",
+      "top": 0,
+      "height": 785,
+      "display": "block"
+    },
+    {
+      "sel": ".attendance-print-block",
+      "top": 0,
+      "height": 785,
+      "display": "block"
+    },
+    {
+      "sel": ".attendance-print-foot",
+      "top": 771,
+      "height": 14,
+      "display": "block"
+    },
+    {
+      "sel": ".attendance-print-bulk",
+      "top": 0,
+      "height": 0,
+      "display": "none"
+    }
+  ],
+  "pdfPages": 1,
+  "mediaBox": "0 0 594.95996 841.91998"
+}

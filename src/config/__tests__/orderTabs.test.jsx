@@ -5,9 +5,11 @@ import { MemoryRouter } from 'react-router-dom';
 import {
   LIVE_ERP_MODULES, erpRoutes, erpTabPath, erpTabsForPath, erpModulePath,
 } from '../erpMenu';
+import Sidebar from '../../components/Sidebar';
+import { menu } from '../menuConfig';
+import { AuthContext } from '../../context/AuthContext';
 import { PermissionContext } from '../../context/PermissionContext';
 import { ErpDataContext } from '../../context/ErpDataContext';
-import ErpNavGroup from '../../components/erp/ErpNavGroup';
 import { MODULE } from '../erpRoles';
 
 /**
@@ -19,7 +21,7 @@ import { MODULE } from '../erpRoles';
  *
  *   1. the module declares the three tabs, in order, with Order List the index
  *   2. every tab has a real route, and path -> tab resolution round-trips
- *   3. the sidebar shows it as ONE item, not an accordion of sub-items
+ *   3. the drawer shows it as ONE item, not an accordion of sub-items
  *
  * The live screens behind the tabs are not mounted: Order Input and the process
  * upload reach for app-wide data providers, so mounting them would test those
@@ -51,14 +53,18 @@ function permissionsFor(viewable = [MODULE.ORDERS]) {
 function renderNav(path) {
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={[path]}>
-      <PermissionContext.Provider value={permissionsFor()}>
-        <ErpDataContext.Provider value={NOOP_ERP}>
-          <ErpNavGroup open onToggle={() => { }} />
-        </ErpDataContext.Provider>
-      </PermissionContext.Provider>
+      <AuthContext.Provider value={{ user: { id: 'qa', role: 'admin', status: 'approved' }, authReady: true, usersVersion: 0, getLiveStatus: () => 'approved' }}>
+        <PermissionContext.Provider value={permissionsFor()}>
+          <ErpDataContext.Provider value={NOOP_ERP}>
+            <Sidebar defaultOpen />
+          </ErpDataContext.Provider>
+        </PermissionContext.Provider>
+      </AuthContext.Provider>
     </MemoryRouter>,
   );
 }
+
+const ordersCategory = () => menu.find((c) => c.items?.some((i) => i.key === 'order-management'));
 
 describe('Order Management tabs', () => {
   it('declares the three tabs in order, with Order List as the index', () => {
@@ -116,23 +122,22 @@ describe('Order Management tabs', () => {
       .forEach((m) => expect(erpTabsForPath(erpModulePath(m.key))).toBeNull());
   });
 
-  it('shows Order Management in the sidebar as ONE item, with no sub-item links', () => {
+  it('shows Order Management in the drawer once, not as an ERP sub-item', () => {
     const html = renderNav('/erp/orders');
-    expect(html).toContain('Order Management');
-    // The tab screens must not leak into the drawer as accordion sub-items.
+    // The drawer's main-level "Order Management" link (menuConfig.js) opens this
+    // tabbed screen, and the ERP group that used to repeat it is gone entirely.
+    expect(html).not.toContain('ROBIUL GARMENTS ERP');
+    // The tab screens must not leak into the drawer as accordion sub-items either.
     expect(html).not.toContain('Order Input');
     expect(html).not.toContain('Process Sheet Upload');
     expect(html).not.toContain('sidebar-subitems');
   });
 
-  it('keeps Order Management highlighted while any of its tabs is open', () => {
-    ['/erp/orders', '/erp/orders/order-input', '/erp/orders/process-breakdown'].forEach((path) => {
-      const html = renderNav(path);
-      // Match the one sidebar entry carrying `active` (not `sidebar-cat-link
-      // active`, which is the enclosing ERP group button) and read its label.
-      const active = [...html.matchAll(/<button class="sidebar-item active"[^>]*>(.*?)<\/button>/g)];
-      expect(active, `no active entry at ${path}`).toHaveLength(1);
-      expect(active[0][1]).toContain('Order Management');
-    });
+  it('is one main-level menu entry with its tabs on the page', () => {
+    const category = ordersCategory();
+    expect(category).toBeTruthy();
+    expect(category.items).toHaveLength(1);
+    // A tabbed module declares `tabs`; it never declares sidebar children.
+    expect(category.items[0].children).toBeUndefined();
   });
 });

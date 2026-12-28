@@ -71,6 +71,13 @@ const MANAGER_IDS = 'managerIds';
 const PROFILE_ROLES = ['role', 'roles', 'isSuperAdmin', 'managerStatus', 'status'];
 const USERS_COLLECTION = 'users';
 const MANAGER_PENDING_MESSAGE = 'Your manager account is pending admin approval';
+const MANAGER_PENDING_ERROR_CODE = 'manager/pending-approval';
+
+function managerPendingApprovalError() {
+  const error = new Error(MANAGER_PENDING_MESSAGE);
+  error.code = MANAGER_PENDING_ERROR_CODE;
+  return error;
+}
 // Which sign-in screen the visitor actually used: the standard one at `/`, or the dedicated
 // admin one at `/admin/login`. It is the visitor's stated INTENT, and it decides where they
 // land — a standard sign-in always lands on the Manager Dashboard even when the account
@@ -79,6 +86,10 @@ const MANAGER_PENDING_MESSAGE = 'Your manager account is pending admin approval'
 // Kept in sessionStorage so it describes this tab's session only, and cleared on sign-out
 // alongside `accessMode`.
 export const LOGIN_ENTRY_KEY = 'loginEntry';
+// Where a session lands after sign-in, and how long an idle sub-page stays open.
+// Imported here rather than re-implemented: the marker is written by a successful
+// sign-in and read once by DefaultLanding (see config/sessionLanding.js).
+import { markSignedIn, clearSignedInMarker } from '../config/sessionLanding';
 export const LOGIN_ENTRY_STANDARD = 'standard';
 export const LOGIN_ENTRY_ADMIN = 'admin';
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
@@ -778,7 +789,6 @@ export function AuthProvider({ children }) {
       // was verified before the backend took over.
       if (profile.customVerified !== true && !credential.user.emailVerified) {
         await signOut(auth);
-        window.alert('Please verify your email first');
         throw new Error('Please verify your email first');
       }
       // An approved manager may use this General User form, but a pending/rejected
@@ -787,8 +797,7 @@ export function AuthProvider({ children }) {
       const managerStatus = String(profile.status || '').trim().toLowerCase();
       if (isManagerAccount && managerStatus !== 'approved') {
         await signOut(auth);
-        window.alert(MANAGER_PENDING_MESSAGE);
-        throw new Error(MANAGER_PENDING_MESSAGE);
+        throw managerPendingApprovalError();
       }
       // Pauses here when 2FA is on; the login screen collects the code and retries.
       await assertTwoFactorNotRequired(credential.user.uid);
@@ -796,7 +805,9 @@ export function AuthProvider({ children }) {
     } catch (error) {
       logAuthError('general sign-in failed', error);
       const generalMessage = String(error?.message || '');
-      if (generalMessage.includes('Please verify') || generalMessage.includes('valid email address')) throw error;
+      if (error?.code === MANAGER_PENDING_ERROR_CODE
+        || generalMessage.includes('Please verify')
+        || generalMessage.includes('valid email address')) throw error;
       // The login screen uses this flag to show the 2FA prompt instead of an error.
       if (error?.requiresTwoFactor) throw error;
       if (error?.code === 'auth/user-not-found' || error?.code === 'auth/invalid-credential') {
@@ -886,8 +897,7 @@ export function AuthProvider({ children }) {
       // check intentionally applies to every manager account, including admins.
       if (userDocStatus !== 'approved') {
         await signOut(auth);
-        window.alert(MANAGER_PENDING_MESSAGE);
-        throw new Error(MANAGER_PENDING_MESSAGE);
+        throw managerPendingApprovalError();
       }
       sessionStorage.setItem('accessMode', 'manager');
       // This is the standard sign-in path, so the visitor's intent is "manager dashboard".
@@ -895,6 +905,10 @@ export function AuthProvider({ children }) {
       // keeps the two entry points from being confused for one another.
       sessionStorage.setItem(LOGIN_ENTRY_KEY, LOGIN_ENTRY_STANDARD);
       await assertTwoFactorNotRequired(credential.user.uid);
+      // A successful sign-in always lands on the dashboard, whatever URL the address bar
+      // held. DefaultLanding consumes this marker once; a later RELOAD then keeps the
+      // current page instead of bouncing home. See config/sessionLanding.js.
+      markSignedIn();
       setUser(await sessionFor(credential.user, 'manager'));
     } catch (error) {
       logAuthError('manager sign-in failed', error);
@@ -940,6 +954,9 @@ export function AuthProvider({ children }) {
     sessionStorage.removeItem('accessMode');
     sessionStorage.removeItem(LOGIN_ENTRY_KEY);
     sessionStorage.removeItem('pendingVerificationAuth');
+    // No sign-in marker may survive a sign-out: the next session has to land on the
+    // dashboard rather than inherit the previous one's landing decision.
+    clearSignedInMarker();
     // Already on the sign-in screen: nothing to navigate to, the cleared session is enough.
     if (window.location.pathname !== '/login') {
       window.location.assign('/login');
@@ -1143,6 +1160,9 @@ export function AuthProvider({ children }) {
     // attempt leaves the session on the standard landing rather than claiming admin intent.
     if (adminSession) {
       sessionStorage.setItem(LOGIN_ENTRY_KEY, LOGIN_ENTRY_ADMIN);
+      // Same rule as the standard sign-in: a fresh sign-in lands on the dashboard, a
+      // reload keeps the page. See config/sessionLanding.js.
+      markSignedIn();
     }
     if (!adminSession || !(adminSession.isSuperAdmin || adminSession.role === 'admin')) {
       // Belt and braces: a non-admin that slipped past the manager checks above is

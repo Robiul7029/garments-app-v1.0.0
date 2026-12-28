@@ -1,0 +1,55 @@
+{
+  "sheets": [
+    {
+      "index": 0,
+      "marked": true,
+      "bulk": false,
+      "parentClass": "attendance-modal",
+      "display": "block",
+      "position": "absolute",
+      "top": 0,
+      "height": 732,
+      "titleCount": 1
+    },
+    {
+      "index": 1,
+      "marked": false,
+      "bulk": false,
+      "parentClass": "attendance-modal",
+      "display": "none",
+      "position": "absolute",
+      "top": 0,
+      "height": 0,
+      "titleCount": 1
+    },
+    {
+      "index": 2,
+      "marked": false,
+      "bulk": true,
+      "parentClass": "module",
+      "display": "none",
+      "position": "absolute",
+      "top": 0,
+      "height": 0,
+      "titleCount": 0
+    }
+  ],
+  "paintedTitles": [
+    {
+      "text": "Smart Attendance — Monthly Repor",
+      "top": 0,
+      "height": 21,
+      "sheetMarked": true,
+      "sheetDisplay": "block",
+      "sheetPosition": "absolute"
+    },
+    {
+      "text": "Smart Attendance — Monthly Repor",
+      "top": 0,
+      "height": 0,
+      "sheetMarked": false,
+      "sheetDisplay": "none",
+      "sheetPosition": "absolute"
+    }
+  ]
+}

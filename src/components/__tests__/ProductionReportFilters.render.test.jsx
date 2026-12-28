@@ -12,8 +12,8 @@ import { ProductionReportView } from '../ReportViews';
  *
  * The brief's requirements, pinned as markup claims:
  *
- *   1. the standalone "Style" dropdown is GONE
- *   2. the Order dropdown offers archived orders as well as active ones
+ *   1. the Style No dropdown uses the selected order's unique ID
+ *   2. the Style No dropdown offers archived orders as well as active ones
  *   3. a custom date range AND a single-month picker are both present
  *   4. the empty state reads "No production records match the selected filters"
  *   5. every label stays strictly English
@@ -87,25 +87,23 @@ function render({ hourlyRows = HOURLY, erpOrders = ORDERS } = {}) {
 }
 
 describe('the production report filters', () => {
-  it('no longer renders a standalone Style dropdown', () => {
+  it('renders the Style No dropdown instead of an Order No dropdown', () => {
     const html = render();
-    expect(html).not.toContain('All styles');
-    expect(html).not.toContain('>Style</span><select');
-    // "Style" survives only as a table column header and in the summary, never as
-    // a filter control.
+    expect(html).toContain('>Style No</span><select');
+    expect(html).not.toContain('>Order No</span><select');
     expect(html).toContain('>Style</th>');
   });
 
-  it('offers the Order dropdown with the English "All Orders" placeholder', () => {
+  it('offers the Style No dropdown with the English "All styles" placeholder', () => {
     const html = render();
-    expect(html).toContain('All Orders');
+    expect(html).toContain('Style No');
+    expect(html).toContain('All styles');
   });
 
-  it('populates the Order dropdown from the live orders, including archived ones', () => {
+  it('populates the Style No dropdown from live orders with unique ID values', () => {
     const html = render();
-    expect(html).toContain('PO-104');
-    // The shipped order is still selectable — the brief asks for archived orders.
-    expect(html).toContain('PO-090');
+    expect(html).toContain('<option value="o1">STY-1001</option>');
+    expect(html).toContain('<option value="o2">STY-0900 · Archived</option>');
     expect(html).toContain('Archived');
   });
 

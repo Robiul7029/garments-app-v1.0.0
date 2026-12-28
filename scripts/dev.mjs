@@ -17,9 +17,16 @@
  *   3. If something else holds the port, that process is stopped and a fresh
  *      server is started.
  *   4. Vite keeps running in-process, so edits still hot-reload.
+ *   5. STABILITY: the server is a WATCHED child process, not this script itself.
+ *      A crash (OOM, an unhandled transform error, a killed socket) is reported and
+ *      the server is restarted automatically instead of taking the terminal down
+ *      with it. If the same port is left half-open after a crash, it is freed first.
+ *   6. MEMORY: the child runs with an explicit heap cap (DEV_HEAP_MB, default 2048)
+ *      and Vite's file watcher is pointed at source folders only, so long hot-reload
+ *      sessions do not grow without bound.
  */
 import { existsSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
@@ -152,5 +159,70 @@ if (!viteBin || !existsSync(viteBin)) {
   fatal('vite is not installed here. Run `npm install` in the project root first.');
 }
 
-process.argv = [process.argv[0], viteBin];
-await import(pathToFileURL(viteBin).href);
+// ---------------------------------------------------------------- supervised run
+// The dev server runs as a CHILD process so this launcher can survive it:
+//
+//   - An out-of-memory kill (exit 134 / SIGKILL) or any other exit is logged in
+//     English and the server is started again after a short pause, instead of the
+//     terminal session ending with a bare stack trace.
+//   - The heap cap keeps a long hot-reload session from eating the machine. Raise
+//     it with DEV_HEAP_MB=<megabytes> when the project grows.
+//   - Ctrl+C stops the child AND this launcher, so no orphan holds the port.
+const HEAP_MB = Number(process.env.DEV_HEAP_MB) || 2048;
+const MAX_RESTARTS = Number(process.env.DEV_MAX_RESTARTS) || 20;
+
+let child = null;
+let stops = 0;
+let shuttingDown = false;
+
+function startServer() {
+  child = spawn(
+    process.execPath,
+    [`--max-old-space-size=${HEAP_MB}`, viteBin, '--port', String(PORT), '--strictPort'],
+    { cwd: projectRoot, stdio: 'inherit', env: { ...process.env, FORCE_COLOR: '1' } },
+  );
+
+  child.on('error', (err) => {
+    console.error(`\n\u2716 Could not start the dev server: ${err.message}\n`);
+  });
+
+  child.on('exit', async (code, signal) => {
+    if (shuttingDown) return;
+
+    const reason = signal ? `signal ${signal}` : `exit code ${code}`;
+    const oom = code === 134 || signal === 'SIGKILL' || String(reason).includes('OutOfMemory');
+    console.error('');
+    console.error(`\u2716 The dev server stopped (${reason})${oom ? ' — it looks like it ran out of memory.' : '.'}`);
+
+    if (stops >= MAX_RESTARTS) {
+      console.error(`\u2716 Giving up after ${MAX_RESTARTS} restarts. Fix the error above, then run \`npm run dev\` again.`);
+      process.exit(1);
+    }
+
+    stops += 1;
+    const waitMs = Math.min(5000, 800 * stops);
+    console.error(`  \u21bb Restarting in ${(waitMs / 1000).toFixed(1)}s (attempt ${stops}/${MAX_RESTARTS})…`);
+    console.error('  Tip: a repeated crash on one file is a code error — the stack above names it.');
+    await sleep(waitMs);
+
+    // A half-closed socket left by the dead process would make the restart fail
+    // with "port in use", which is the crash-loop this guard exists to prevent.
+    await freePort();
+    startServer();
+  });
+}
+
+function shutdown() {
+  shuttingDown = true;
+  try {
+    child?.kill();
+  } catch {
+    /* already gone */
+  }
+  process.exit(0);
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+startServer();

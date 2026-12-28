@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { splitValues, joinValues } from '../config/orderWorkflow';
 
 /**
@@ -25,6 +26,9 @@ export default function MultiSelectDropdown({
   value = '',
   onChange,
   options = [],
+  onAddOption,
+  onDeleteOption,
+  optionError = '',
   placeholder = 'Select…',
   searchPlaceholder = 'Search…',
   addLabel = 'Add',
@@ -39,10 +43,17 @@ export default function MultiSelectDropdown({
   // Styling hook so each field keeps its own tint (colour vs size).
   className = '',
   optionTone = '',
+  // Titles for the full-list dialog. When `modalMode` is on, clicking the chips or the
+  // "+N more" badge opens a modal listing EVERY selected value, with the same checkbox
+  // list as the dropdown — so a long selection can be reviewed and edited in one place
+  // instead of in a 34px-tall box that shows two chips.
+  modalMode = false,
+  modalTitle = 'Selected values',
+  modalSubtitle = '',
 }) {
   const [open, setOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [draft, setDraft] = useState('');
   const boxRef = useRef(null);
 
   const selected = useMemo(() => splitValues(value), [value]);
@@ -84,14 +95,30 @@ export default function MultiSelectDropdown({
     onChange(joinValues(selected.filter((s) => String(s).toLowerCase() !== String(option).toLowerCase())));
   }
 
-  /** Adds whatever is typed — one value, or a comma/space separated list. */
-  function addManual() {
-    const parts = splitValues(draft);
+  /**
+   * Commits whatever is typed — one value, or a comma/space separated list.
+   *
+   * A STABLE callback (`useCallback` over the latest props through a ref-free
+   * closure is not possible here, so it is memoised on the values it reads) for a
+   * reason that matters: it is handed to the dialog, whose Escape/focus effect
+   * depends on it. A new function on every render re-ran that effect, which called
+   * `panelRef.current.focus()` and pulled focus out of the "Add" box after a
+   * single keystroke.
+   */
+  const addManual = useCallback((raw) => {
+    const parts = splitValues(raw);
     if (parts.length === 0) return;
+    parts.forEach((part) => onAddOption?.(part));
     onChange(joinValues([...selected, ...parts]));
-    setDraft('');
     setQuery('');
-  }
+  }, [onAddOption, onChange, selected]);
+
+  // Close the dialog. Memoised because the dialog's Escape/focus effect depends
+  // on it — see `addManual` above for why that effect must not re-run per render.
+  const closeModal = useCallback(() => {
+    setModalOpen(false);
+    setQuery('');
+  }, []);
 
   // Close on an outside press. `mousedown` so it runs before the page behind
   // can swallow the same gesture.
@@ -105,11 +132,17 @@ export default function MultiSelectDropdown({
   }, [open]);
 
   function onSearchKeyDown(e) {
-    // Enter adds the typed text as a custom value rather than submitting the
-    // enclosing order form — one field must never save a half-built order.
+    // Enter on the SEARCH box adds a custom value rather than submitting the
+    // enclosing order form — one field must never save a half-built order. The
+    // text comes from the event, not from component state, so a keystroke never
+    // has to wait for a re-render to be read.
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (draft.trim()) addManual();
+      const typed = e.currentTarget.value;
+      if (splitValues(typed).length > 0) {
+        addManual(typed);
+        e.currentTarget.value = '';
+      }
       return;
     }
     if (e.key === 'Escape') {
@@ -119,14 +152,22 @@ export default function MultiSelectDropdown({
   }
 
   return (
-    <div className={`msd-wrap${disabled ? ' msd-disabled' : ''} ${className}`.trim()} ref={boxRef}>
+    <div className={`msd-wrap${disabled ? ' msd-disabled' : ''}${open ? ' msd-open-wrap' : ''} ${className}`.trim()} ref={boxRef}>
       {/* The closed control: a button so a click anywhere opens the list, with
           the chosen values shown as chips and the count as a badge beside it. */}
       <button
         type="button"
         id={id}
         className={`msd-control${open ? ' msd-open' : ''}`}
-        onClick={() => { if (!disabled) { setOpen((o) => !o); setQuery(''); } }}
+        onClick={() => {
+          if (disabled) return;
+          // The compact box opens the full-list MODAL when both are available, so the
+          // click a reader makes on a chip leads to the complete list — the same gesture
+          // as the Order List. The dropdown itself is still reachable from the modal.
+          if (modalMode) { setModalOpen(true); return; }
+          setOpen((o) => !o);
+          setQuery('');
+        }}
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -217,21 +258,270 @@ export default function MultiSelectDropdown({
           {/* Manual entry, so a value the list does not carry can still be set. */}
           {!disabled && (
             <div className="msd-add">
-              <input
-                className="msd-add-input"
-                value={draft}
-                placeholder={addLabel}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={onSearchKeyDown}
-                aria-label={`${ariaLabel} — add a custom value`}
+              <ManualAddRow
+                addLabel={addLabel}
+                ariaLabel={`${ariaLabel} — add a custom value`}
+                onAdd={addManual}
+                onAddKeyDown={onSearchKeyDown}
               />
-              <button type="button" className="btn btn-outline btn-sm" onClick={addManual}>
-                Add
-              </button>
             </div>
           )}
         </div>
       )}
+
+      {/* The full list. Every selected value is shown as a chip, and the same option list
+          as the dropdown sits underneath it — tick to add, untick to remove — so a long
+          colour list can be reviewed and edited in one place instead of through a 34px
+          box that can only show two chips. */}
+      {/* Portalled to <body>: the field is often inside a table (`.table-wrap`
+          scrolls horizontally, and a scroll box is the containing block of fixed
+          descendants), which would otherwise size this dialog to the TABLE rather
+          than the window — the dimming sheet then let the row underneath show
+          through the panel. Outside the scroll box, `position: fixed` is the
+          viewport again. */}
+      {modalOpen && createPortal((
+        <ValueListModal
+          title={modalTitle}
+          subtitle={modalSubtitle}
+          tone={optionTone}
+          selected={selected}
+          allOptions={allOptions}
+          onToggle={toggle}
+          onRemove={remove}
+          disabled={disabled}
+          searchPlaceholder={searchPlaceholder}
+          addLabel={addLabel}
+          onAddManual={addManual}
+          options={options}
+          onDeleteOption={onDeleteOption}
+          optionError={optionError}
+          onClose={closeModal}
+        />
+      ), document.body)}
+    </div>
+  );
+}
+
+/**
+ * The "Add" row of the INLINE dropdown (search-filterable menu).
+ *
+ * Deliberately a MODULE-LEVEL function, not one declared inside MultiSelectDropdown's
+ * body: a component defined during render is a NEW component type on every render, so
+ * React unmounts the old one and mounts the new one — which destroys the <input> the
+ * caret is in and loses focus after a single character. Defined once here, its identity
+ * is stable and React merely re-renders it in place.
+ *
+ * Its own text is internal state for the same reason: typing must not round-trip
+ * through the host page's state (the whole order form) before the next letter lands.
+ */
+function ManualAddRow({ addLabel, ariaLabel, onAdd, onAddKeyDown }) {
+  const [draft, setDraft] = useState('');
+
+  function commit() {
+    if (splitValues(draft).length === 0) return;
+    onAdd(draft);
+    setDraft('');
+  }
+
+  return (
+    <>
+      <input
+        className="msd-add-input"
+        value={draft}
+        placeholder={addLabel}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); commit(); }
+          else if (onAddKeyDown) onAddKeyDown(e);
+        }}
+        aria-label={ariaLabel}
+      />
+      <button type="button" className="btn btn-outline btn-sm" onClick={commit}>
+        Add
+      </button>
+    </>
+  );
+}
+
+/**
+ * The view-and-edit dialog.
+ *
+ * Rendered inside the field's own wrapper, so the outside-click handler above treats it
+ * as part of the control and does not close it mid-edit. Escape closes it.
+ */
+function ValueListModal({
+  title,
+  subtitle,
+  tone,
+  selected,
+  allOptions,
+  onToggle,
+  onRemove,
+  disabled,
+  searchPlaceholder,
+  addLabel,
+  onAddManual,
+  options,
+  onDeleteOption,
+  optionError,
+  onClose,
+}) {
+  const panelRef = useRef(null);
+  const [query, setQuery] = useState('');
+  // The custom value being typed lives HERE, inside the dialog, and nowhere else.
+  //
+  // It used to sit in MultiSelectDropdown. Every keystroke therefore re-rendered the
+  // host page above this portal — on Order Input that is the whole order form — and
+  // the box was recreated under the typing hand, losing the caret after one letter.
+  // Keeping it local means typing here re-renders only this dialog, and the value is
+  // handed to `onAddManual` on Enter / Add.
+  const [draft, setDraft] = useState('');
+
+  const addDraft = () => {
+    if (splitValues(draft).length === 0) return;
+    onAddManual(draft);
+    setDraft('');
+  };
+
+  // Mount-only wiring. `onClose` is memoised by the parent, and NOTHING that changes
+  // while the user types is a dependency — the effect used to re-run on every
+  // parent render and call `panelRef.focus()`, which stole focus out of the Add box
+  // after a single character.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === 'Escape') { event.stopPropagation(); closeRef.current(); }
+    };
+    document.addEventListener('keydown', onKey);
+    panelRef.current?.focus?.();
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  const term = query.trim().toLowerCase();
+  const filtered = term
+    ? allOptions.filter((o) => String(o).toLowerCase().includes(term))
+    : allOptions;
+  const isSize = tone === 'msd-tone-size';
+  const noun = isSize ? ['size', 'sizes'] : ['colour', 'colours'];
+
+  return (
+    <div className="modal-backdrop mv-modal-backdrop" onClick={onClose}>
+      <div
+        className="mv-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="msd-modal-title"
+        ref={panelRef}
+        tabIndex={-1}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="mv-modal-head">
+          <div>
+            <h3 id="msd-modal-title" className="mv-modal-title">{title}</h3>
+            <p className="mv-modal-sub">
+              {subtitle ? `${subtitle} · ` : ''}
+              {selected.length} {selected.length === 1 ? noun[0] : noun[1]} selected
+            </p>
+          </div>
+          <button type="button" className="modal-close" onClick={onClose} aria-label="Close">
+            ×
+          </button>
+        </header>
+
+        {/* What is currently chosen — each chip removable, so the list can be trimmed
+            without hunting for its checkbox below. */}
+        {selected.length === 0 ? (
+          <p className="mv-modal-note">Nothing selected yet. Tick the {noun[1]} below.</p>
+        ) : (
+          <div className="mv-modal-chips">
+            {selected.map((item) => (
+              <span key={item} className={`mv-chip${isSize ? ' mv-chip-size' : ''}`}>
+                {item}
+                {!disabled && (
+                  <button
+                    type="button"
+                    className="mv-chip-x"
+                    onClick={() => onRemove(item)}
+                    aria-label={`Remove ${item}`}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* The picker. The same list as the dropdown, so the two never offer different
+            things — this is the dropdown, enlarged. */}
+        <input
+          className="msd-search mv-modal-search"
+          value={query}
+          placeholder={searchPlaceholder}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label={`${title} — search`}
+        />
+
+        <ul className="msd-list mv-modal-picker" role="listbox" aria-multiselectable="true">
+          {filtered.length === 0 && <li className="msd-empty">No matches</li>}
+          {filtered.map((option) => {
+            const on = selected.some((s) => String(s).toLowerCase() === String(option).toLowerCase());
+            const managed = options.some((item) => String(item).toLowerCase() === String(option).toLowerCase());
+            return (
+              <li
+                key={option}
+                role="option"
+                aria-selected={on}
+                className={`msd-option${on ? ' msd-option-on' : ''} ${tone}`.trim()}
+                onClick={() => { if (!disabled) onToggle(option); }}
+              >
+                <span className={`msd-checkbox${on ? ' msd-checkbox-on' : ''}`} aria-hidden="true">
+                  {on ? '✓' : ''}
+                </span>
+                <span className="msd-option-label">{option}</span>
+                {!disabled && onDeleteOption && managed && (
+                  <button
+                    type="button"
+                    className="msd-option-delete"
+                    aria-label={`Delete ${option} from the colour list`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onDeleteOption(option);
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        {!disabled && (
+          <div className="msd-add">
+            <input
+              className="msd-add-input"
+              value={draft}
+              placeholder={addLabel}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); addDraft(); }
+              }}
+              aria-label={`${title} — add a custom value`}
+            />
+            <button type="button" className="btn btn-outline btn-sm" onClick={addDraft}>
+              Add
+            </button>
+          </div>
+        )}
+        {optionError && <p className="msd-option-error" role="alert">{optionError}</p>}
+
+        <footer className="mv-modal-foot">
+          <span className="mv-modal-note">Changes apply to the order form as you tick.</span>
+          <button type="button" className="btn btn-primary" onClick={onClose}>Done</button>
+        </footer>
+      </div>
     </div>
   );
 }

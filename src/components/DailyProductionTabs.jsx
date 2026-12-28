@@ -57,6 +57,9 @@ export default function DailyProductionTabs() {
   const { getData } = useData();
   const { isAdmin } = useRole();
   const rows = getData('hourly-timesheet-rows');
+  // The defect library (Quality → Defect Categories), read once here so the QC
+  // Product Check's Defect Type dropdown can fill Category and Severity.
+  const defectLibrary = getData('defectCategories');
 
   const [active, setActive] = useState(DEFAULT_TAB);
   const [date, setDate] = useState(todayKey());
@@ -139,47 +142,17 @@ export default function DailyProductionTabs() {
 
   return (
     <div className="module oi-tabs-module dp-tabs-module">
-      <div className="module-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <h2 style={{ margin: 0 }}>📋 Daily Production</h2>
-          {!isAdmin && <span className="badge badge-amber">View Only</span>}
+      {/* No page title and no subtext here: the module's name is already in the
+          breadcrumb and the header above, so a second "Daily Production" heading
+          plus a sentence about aggregation was pure vertical space. The body now
+          starts with the tabs. */}
+      {!isAdmin && (
+        <div className="dp-view-only-row">
+          <span className="badge badge-amber">View Only</span>
         </div>
-        <p className="hint" style={{ maxWidth: '82ch' }}>
-          Every figure on this page is aggregated from Hourly Production — the single source of truth.
-          Record work on the <strong>Hourly Production</strong> tab and it appears here immediately.
-        </p>
+      )}
 
-        {/* The GLOBAL actions, in the top-level header rather than inside any one
-            tab, so "+ New Entry" and "Download Report" are reachable whichever tab
-            is open — the brief's placement, above the tab bar. */}
-        <div className="module-actions dp-header-actions">
-          {isAdmin && (
-            <button type="button" className="btn btn-primary" onClick={handleNewEntry}>
-              + New Entry
-            </button>
-          )}
-          <button type="button" className="btn btn-outline" onClick={handleDownloadReport}>
-            ⬇ Download Report
-          </button>
-        </div>
-      </div>
-
-      {/* The day's headline, above the tabs, so the state of the day is visible
-          whichever tab is open. */}
-      <div className="dp-headline-bar">
-        <label className="form-field dp-headline-date">
-          <span>Working Day</span>
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        </label>
-        <div className="dp-headline-stats">
-          <span className="dp-headline-stat"><strong>{headline.pieces.toLocaleString()}</strong> pcs</span>
-          <span className="dp-headline-stat"><strong>{headline.defects.toLocaleString()}</strong> defects</span>
-          <span className="dp-headline-stat"><strong>{headline.achievement}%</strong> of target</span>
-          <span className="dp-headline-stat"><strong>{headline.employees}</strong> employees</span>
-        </div>
-      </div>
-
-      <div className="oi-tabbar" role="tablist" aria-label="Daily Production sections">
+      <div className="oi-tabbar dp-tabbar" role="tablist" aria-label="Daily Production sections">
         {TABS.map((tab, i) => {
           const on = tab.key === active;
           return (
@@ -207,6 +180,42 @@ export default function DailyProductionTabs() {
         })}
       </div>
 
+      {/* THE WORKING DAY ROW — directly under the sub-tab bar, and ABOVE every tab's
+          content. It holds the day picker on the left and the two module actions on
+          the right, so the buttons sit opposite the date box on one line rather than
+          in a footer or a card of their own.
+
+          The actions keep their ORIGINAL button styling (`.btn.btn-primary` and
+          `.btn.btn-outline`) — no enclosing input-style box, no restyled frames.
+
+          This row renders whichever tab is open, so neither button disappears when
+          the user switches views, and the entry form no longer renders a copy of its
+          own (HourlyTimesheet is given `hideHeaderActions` on the Hourly tab). */}
+      <div className="dp-headline-bar dp-headline-bar-top">
+        <label className="form-field dp-headline-date">
+          <span>Working Day</span>
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+
+        <div className="dp-headline-stats">
+          <span className="dp-headline-stat"><strong>{headline.pieces.toLocaleString()}</strong> pcs</span>
+          <span className="dp-headline-stat"><strong>{headline.defects.toLocaleString()}</strong> defects</span>
+          <span className="dp-headline-stat"><strong>{headline.achievement}%</strong> of target</span>
+          <span className="dp-headline-stat"><strong>{headline.employees}</strong> employees</span>
+        </div>
+
+        <div className="dp-headline-actions">
+          {isAdmin && (
+            <button type="button" className="btn btn-primary" onClick={handleNewEntry}>
+              + New Entry
+            </button>
+          )}
+          <button type="button" className="btn btn-outline" onClick={handleDownloadReport}>
+            ⬇ Download Report
+          </button>
+        </div>
+      </div>
+
       <div
         className="oi-tabpanel"
         role="tabpanel"
@@ -218,9 +227,6 @@ export default function DailyProductionTabs() {
         )}
         {active === 'monthly' && (
           <MonthlyMatrixSheet month={month} onMonthChange={setMonth} />
-        )}
-        {active === 'summary' && (
-          <OverallSummaryDashboard date={date} />
         )}
         {active === 'entry' && (
           <>
@@ -239,8 +245,26 @@ export default function DailyProductionTabs() {
             <HourlyTimesheet
               onReady={(api) => { entryApi.current = api; }}
               onSaved={handleSaved}
+              // The defect library the Defect Type dropdown reads, so picking a type
+              // fills its Category and Severity — the same list the Quality
+              // Inspection form is given.
+              defectLibrary={getData('defectCategories')}
+              // The Working Day row above already carries "+ New Entry" and
+              // "Download Report"; the form must not render a second pair.
               hideHeaderActions
             />
+          </>
+        )}
+
+        {active === 'summary' && (
+          <>
+            {/* THE SUMMARY ITSELF. The Working Day bar is up in the module header,
+                so the tab starts straight with the figures. The dashboard aggregates
+                the day's production, defects, targets, employee figures, QC checks and
+                order roll-ups from the SAME hourly rows the other tabs read, for the
+                selected `date` — one date for the whole module, so switching tabs
+                never changes the day being looked at. */}
+            <OverallSummaryDashboard date={date} />
           </>
         )}
       </div>

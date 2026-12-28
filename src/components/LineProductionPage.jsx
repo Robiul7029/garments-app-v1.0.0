@@ -4,7 +4,8 @@ import { useRole } from '../context/RoleContext';
 import { downloadCSV } from '../utils/csv';
 import { ConfirmDialog } from './erp/Primitives';
 import { dateKey } from '../config/productionAggregation';
-import { COLLECTIONS } from '../config/orderWorkflow';
+import { COLLECTIONS, styleSelectorOptions } from '../config/orderWorkflow';
+import './LineProductionDashboard.css';
 import {
   monthlyCollectionFor,
   applyAutoLineOutput,
@@ -57,6 +58,67 @@ import {
  */
 
 const todayKey = () => new Date().toISOString().slice(0, 10);
+const numberOf = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+function uniqueValues(values) {
+  return [...new Set(values.map((value) => String(value || '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+function poNumberOf(order) {
+  return String(order?.po_no ?? order?.poNo ?? order?.po_number ?? '').trim();
+}
+
+function matchesSelectedOrder(row, details, order) {
+  if (!order) return true;
+  const selectedId = String(order.id || order.orderId || '');
+  const rowId = String(row.orderId || row.order_id || '');
+  if (selectedId && rowId) return selectedId === rowId;
+  const selectedNo = String(order.order_no || order.orderNo || '');
+  const rowNo = String(row.order_no || row.orderNo || '');
+  if (selectedNo && selectedNo !== rowNo) return false;
+  const selectedStyle = String(order.style || order.styleNo || '');
+  const rowStyle = String(details?.style || row.style || row.styleNo || '');
+  return !selectedStyle || !rowStyle || selectedStyle === rowStyle;
+}
+
+function hourlyValue(row) {
+  const hours = row?.hours;
+  if (hours && typeof hours === 'object' && !Array.isArray(hours)) {
+    const values = Object.entries(hours)
+      .filter(([key]) => key !== 'day' && key !== 'DAY' && key !== '__day__')
+      .map(([, value]) => Number(value));
+    if (values.some(Number.isFinite)) {
+      return values.reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
+    }
+  }
+  return numberOf(row?.output ?? row?.quantity ?? row?.actual ?? row?.dailyTotal);
+}
+
+function hourlySlotValues(rows) {
+  const slots = new Map();
+  rows.forEach((row) => {
+    const hours = row?.hours;
+    if (hours && typeof hours === 'object' && !Array.isArray(hours)) {
+      Object.entries(hours).forEach(([slot, quantity]) => {
+        if (slot === 'day' || slot === 'DAY' || slot === '__day__') return;
+        const value = Number(quantity);
+        if (!Number.isFinite(value) || value <= 0) return;
+        slots.set(slot, (slots.get(slot) || 0) + value);
+      });
+      return;
+    }
+    const slot = String(row?.hourSlot || row?.hour || '').trim();
+    const value = hourlyValue(row);
+    if (slot && value > 0) slots.set(slot, (slots.get(slot) || 0) + value);
+  });
+  return [...slots.entries()]
+    .map(([slot, output]) => ({ slot, output }))
+    .sort((a, b) => a.slot.localeCompare(b.slot, undefined, { numeric: true }));
+}
 
 export default function LineProductionPage() {
   const { getData, setRaw } = useData();
@@ -64,6 +126,13 @@ export default function LineProductionPage() {
 
   const [date, setDate] = useState(todayKey());
   const [query, setQuery] = useState('');
+  const [lineFilter, setLineFilter] = useState('');
+  const [selectedLine, setSelectedLine] = useState('');
+  const [buyerFilter, setBuyerFilter] = useState('');
+  const [orderFilter, setOrderFilter] = useState('');
+  const [styleFilter, setStyleFilter] = useState('');
+  const [poFilter, setPoFilter] = useState('');
+  const [supervisorFilter, setSupervisorFilter] = useState('');
   const [notice, setNotice] = useState('');
   // The row a delete confirmation is asking about. Nothing is removed until YES.
   const [pendingDelete, setPendingDelete] = useState(null);
@@ -76,6 +145,8 @@ export default function LineProductionPage() {
   // The Master Order records the order details are joined from. Read once, here, so
   // the join is a lookup rather than a per-row scan of storage.
   const orders = getData(COLLECTIONS.ORDERS);
+  const orderOptions = useMemo(() => styleSelectorOptions(orders), [orders]);
+  const selectedOrderOption = orderOptions.find((option) => option.value === orderFilter) || null;
   const collection = monthlyCollectionFor(date);
   const monthlyRows = getData(collection);
 
@@ -139,14 +210,93 @@ export default function LineProductionPage() {
   /** The search filter: line, order, supervisor, style, buyer or product. */
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return dayRows;
-    return dayRows.filter((r) => [
+    return dayRows.filter((r) => {
+      if (lineFilter && String(r.line_no || '').toLowerCase() !== lineFilter.toLowerCase()) return false;
+      if (buyerFilter && r.details?.buyer !== buyerFilter) return false;
+      if (orderFilter && !matchesSelectedOrder(r, r.details, selectedOrderOption?.order)) return false;
+      if (styleFilter && r.details?.style !== styleFilter) return false;
+      if (poFilter && poNumberOf(r.details?.order) !== poFilter) return false;
+      if (supervisorFilter && String(r.supervisor || '') !== supervisorFilter) return false;
+      if (!q) return true;
+      return [
       r.line_no, r.order_no, r.supervisor, r.employee, r.style, r.process,
       // The joined order details are searchable too, so "H&M" or "Basic Tee" finds the
       // line without the reader having to know its order number.
       r.details?.buyer, r.details?.style, r.details?.item, r.details?.color,
-    ].some((value) => String(value || '').toLowerCase().includes(q)));
-  }, [dayRows, query]);
+      ].some((value) => String(value || '').toLowerCase().includes(q));
+    });
+  }, [dayRows, query, lineFilter, buyerFilter, orderFilter, selectedOrderOption, styleFilter, poFilter, supervisorFilter]);
+
+  const lineOptions = useMemo(() => uniqueValues([
+    ...dayRows.map((row) => row.line_no),
+    ...hourlyRows.filter((row) => dateKey(row?.date) === dateKey(date)).map((row) => row.line_no || row.line),
+  ]), [dayRows, hourlyRows, date]);
+  const buyerOptions = useMemo(() => uniqueValues(dayRows.map((row) => row.details?.buyer)), [dayRows]);
+  const styleOptions = useMemo(() => uniqueValues(dayRows.map((row) => row.details?.style)), [dayRows]);
+  const poOptions = useMemo(() => uniqueValues(dayRows.map((row) => poNumberOf(row.details?.order))), [dayRows]);
+  const supervisorOptions = useMemo(() => uniqueValues(dayRows.map((row) => row.supervisor)), [dayRows]);
+
+  const hourlyDayRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return hourlyRows.filter((row) => {
+      if (!row || dateKey(row.date) !== dateKey(date) || String(row.entry_type || '') === 'line') return false;
+      if (lineFilter && String(row.line_no || row.line || '').toLowerCase() !== lineFilter.toLowerCase()) return false;
+      if (selectedLine && String(row.line_no || row.line || '').toLowerCase() !== selectedLine.toLowerCase()) return false;
+      const details = orderDetailsFor(row, orders);
+      if (buyerFilter && details.buyer !== buyerFilter) return false;
+      if (orderFilter && !matchesSelectedOrder(row, details, selectedOrderOption?.order)) return false;
+      if (styleFilter && details.style !== styleFilter) return false;
+      if (poFilter && poNumberOf(details.order) !== poFilter) return false;
+      if (supervisorFilter && String(row.supervisor || '') !== supervisorFilter) return false;
+      if (!q) return true;
+      return [
+        row.line_no, row.line, row.order_no, row.style, row.employee, row.process,
+        details.buyer, details.style, details.item,
+      ].some((value) => String(value || '').toLowerCase().includes(q));
+    });
+  }, [
+    hourlyRows, date, lineFilter, selectedLine, query, orders,
+    buyerFilter, orderFilter, selectedOrderOption, styleFilter, poFilter, supervisorFilter,
+  ]);
+
+  const hourlySlots = useMemo(() => hourlySlotValues(hourlyDayRows), [hourlyDayRows]);
+  const lineOverview = useMemo(
+    () => filtered.map((row) => ({
+      ...row,
+      output: numberOf(row.achievement ?? row.output),
+      target: numberOf(row.dailyTarget),
+      achievementPercent: numberOf(row.achievementPercent),
+      status: numberOf(row.dailyTarget) <= 0
+        ? 'Target not set'
+        : numberOf(row.achievement ?? row.output) > numberOf(row.dailyTarget)
+          ? 'Above Target'
+          : numberOf(row.achievement ?? row.output) >= numberOf(row.dailyTarget)
+            ? 'On Target'
+            : 'Below Target',
+      operators: uniqueValues(hourlyDayRows
+        .filter((entry) => String(entry.line_no || entry.line || '').toLowerCase() === String(row.line_no || '').toLowerCase())
+        .map((entry) => entry.employee)),
+    })).sort((a, b) => b.output - a.output),
+    [filtered, hourlyDayRows],
+  );
+  const totalOperators = uniqueValues(hourlyDayRows.map((row) => row.employee)).length;
+  const monthlyOutput = monthlyRows
+    .filter((row) => {
+      if (!row || String(row.date || '').slice(0, 7) !== date.slice(0, 7)) return false;
+      if (lineFilter && String(row.line_no || '').toLowerCase() !== lineFilter.toLowerCase()) return false;
+      const details = orderDetailsFor(row, orders);
+      if (buyerFilter && details.buyer !== buyerFilter) return false;
+      if (orderFilter && !matchesSelectedOrder(row, details, selectedOrderOption?.order)) return false;
+      if (styleFilter && details.style !== styleFilter) return false;
+      if (poFilter && poNumberOf(details.order) !== poFilter) return false;
+      if (supervisorFilter && String(row.supervisor || '') !== supervisorFilter) return false;
+      const q = query.trim().toLowerCase();
+      return !q || [
+        row.line_no, row.order_no, row.supervisor, row.style, row.process,
+        ...Object.values(details || {}),
+      ].some((value) => String(value || '').toLowerCase().includes(q));
+    })
+    .reduce((sum, row) => sum + numberOf(row.achievement ?? row.output ?? row.quantity), 0);
 
   /** The day's totals, across every row shown. */
   const totals = useMemo(() => {
@@ -297,16 +447,6 @@ export default function LineProductionPage() {
 
   return (
     <div className="module">
-      <div className="module-header">
-        <h2 style={{ margin: 0 }}>🏭 Line Production</h2>
-        <p className="hint" style={{ maxWidth: '82ch' }}>
-          Every line&rsquo;s output for the day. A line a supervisor submitted a Total Line Output
-          entry for shows that figure; any line they did not is calculated automatically by summing
-          the day&rsquo;s individual employee entries, so the day is never blank while the floor
-          recorded work.
-        </p>
-      </div>
-
       {notice && <div className="erp-notice erp-notice-success dp-notice">{notice}</div>}
       {rowError && (
         <div className="erp-notice erp-notice-error dp-notice" role="alert">{rowError}</div>
@@ -326,6 +466,52 @@ export default function LineProductionPage() {
             placeholder="Search line, order, buyer or product…"
             aria-label="Search line production"
           />
+        </label>
+        <label className="form-field">
+          <span>Production Line</span>
+          <select value={lineFilter} onChange={(e) => setLineFilter(e.target.value)} aria-label="Filter by production line">
+            <option value="">All Lines</option>
+            {lineOptions.map((line) => <option key={line} value={line}>{line}</option>)}
+          </select>
+        </label>
+        <label className="form-field">
+          <span>Buyer</span>
+          <select value={buyerFilter} onChange={(e) => setBuyerFilter(e.target.value)} aria-label="Filter by buyer">
+            <option value="">All Buyers</option>
+            {buyerOptions.map((buyer) => <option key={buyer} value={buyer}>{buyer}</option>)}
+          </select>
+        </label>
+        <label className="form-field">
+          <span>Style No</span>
+          <select value={orderFilter} onChange={(e) => setOrderFilter(e.target.value)} aria-label="Filter by style">
+            <option value="">All styles</option>
+            {orderOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className="form-field">
+          <span>PO No</span>
+          <select value={poFilter} onChange={(e) => setPoFilter(e.target.value)} aria-label="Filter by purchase order number">
+            <option value="">All POs</option>
+            {poOptions.map((po) => <option key={po} value={po}>{po}</option>)}
+          </select>
+        </label>
+        <label className="form-field">
+          <span>Style</span>
+          <select value={styleFilter} onChange={(e) => setStyleFilter(e.target.value)} aria-label="Filter by style">
+            <option value="">All Styles</option>
+            {styleOptions.map((style) => <option key={style} value={style}>{style}</option>)}
+          </select>
+        </label>
+        <label className="form-field">
+          <span>Supervisor</span>
+          <select
+            value={supervisorFilter}
+            onChange={(e) => setSupervisorFilter(e.target.value)}
+            aria-label="Filter by supervisor"
+          >
+            <option value="">All Supervisors</option>
+            {supervisorOptions.map((supervisor) => <option key={supervisor} value={supervisor}>{supervisor}</option>)}
+          </select>
         </label>
         <button
           type="button"
@@ -355,6 +541,10 @@ export default function LineProductionPage() {
           <strong>{filtered.length}</strong>
         </div>
         <div className="lp-kpi">
+          <span className="lp-kpi-label">Active Operators</span>
+          <strong>{totalOperators}</strong>
+        </div>
+        <div className="lp-kpi">
           <span className="lp-kpi-label">Calculated</span>
           <strong>{totals.autoCount}</strong>
         </div>
@@ -366,7 +556,86 @@ export default function LineProductionPage() {
           <span className="lp-kpi-label">Monthly Due</span>
           <strong>{totals.monthlyDue.toLocaleString()} pcs</strong>
         </div>
+        <div className="lp-kpi">
+          <span className="lp-kpi-label">Monthly Production</span>
+          <strong>{monthlyOutput.toLocaleString()} pcs</strong>
+        </div>
       </div>
+
+      <section className="lp-dashboard-section" aria-label="Line production overview">
+        <div className="lp-section-heading">
+          <div>
+            <h3>Production Line Overview</h3>
+            <p>Daily output and target status by line.</p>
+          </div>
+          {selectedLine && (
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setSelectedLine('')}>
+              Clear line selection
+            </button>
+          )}
+        </div>
+        {lineOverview.length === 0 ? (
+          <p className="lp-dashboard-empty">No line production is available for this date and filter.</p>
+        ) : (
+          <div className="lp-line-cards">
+            {lineOverview.map((line) => (
+              <button
+                type="button"
+                key={line.id}
+                className={`lp-line-card${selectedLine === line.line_no ? ' is-selected' : ''}`}
+                onClick={() => setSelectedLine((current) => current === line.line_no ? '' : line.line_no)}
+                aria-pressed={selectedLine === line.line_no}
+              >
+                <span className="lp-line-card-head">
+                  <strong>{line.line_no || 'Unassigned Line'}</strong>
+                  <span className={`lp-status lp-status-${line.status.toLowerCase().replaceAll(' ', '-')}`}>{line.status}</span>
+                </span>
+                <span className="lp-line-card-order">
+                  {[line.details?.buyer, line.order_no, line.details?.style].filter(Boolean).join(' · ') || 'Order details unavailable'}
+                </span>
+                <span className="lp-line-card-metrics">
+                  <span><small>Output</small><strong>{line.output.toLocaleString()} pcs</strong></span>
+                  <span><small>Target</small><strong>{line.target ? `${line.target.toLocaleString()} pcs` : 'Not set'}</strong></span>
+                </span>
+                <span className="lp-progress-track" aria-label={`Achievement ${line.achievementPercent}%`}>
+                  <span style={{ width: `${Math.min(100, Math.max(0, line.achievementPercent))}%` }} />
+                </span>
+                <span className="lp-line-card-foot">
+                  <span>{line.target ? `${line.achievementPercent}% achievement` : 'Achievement unavailable'}</span>
+                  <span>{line.operators.length} operators</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="lp-dashboard-section lp-hourly-panel" aria-label="Hourly production">
+        <div className="lp-section-heading">
+          <div>
+            <h3>Hourly Production</h3>
+            <p>{selectedLine ? `Output by hour for ${selectedLine}.` : 'Output by hour from employee production entries.'}</p>
+          </div>
+          <strong>{hourlyDayRows.reduce((sum, row) => sum + hourlyValue(row), 0).toLocaleString()} pcs</strong>
+        </div>
+        {hourlySlots.length === 0 ? (
+          <p className="lp-dashboard-empty">No hourly production entries are available for this date and filter.</p>
+        ) : (
+          <div className="lp-hourly-chart" role="img" aria-label="Hourly production output chart">
+            {hourlySlots.map((slot) => {
+              const max = Math.max(...hourlySlots.map((entry) => entry.output), 1);
+              const height = Math.max(4, Math.round((slot.output / max) * 100));
+              return (
+                <div className="lp-hourly-bar-group" key={slot.slot}>
+                  <span className="lp-hourly-value">{slot.output.toLocaleString()}</span>
+                  <span className="lp-hourly-bar" style={{ height: `${height}%` }} />
+                  <span className="lp-hourly-label">{slot.slot}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <div className="table-wrap lp-table-wrap">
         <table className="dp-table lp-table">

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { LIVE_ERP_MODULES, PLANNED_MODULES, erpModulePath, erpChildPath } from '../../config/erpMenu';
+import {
+  LIVE_ERP_MODULES, PLANNED_MODULES, ERP_SIDEBAR_KEYS, erpModulePath, erpChildPath,
+} from '../../config/erpMenu';
 import { MODULE } from '../../config/erpRoles';
 import { usePermissions } from '../../context/PermissionContext';
 import { useErpData } from '../../context/ErpDataContext';
@@ -13,6 +15,12 @@ import { C } from '../../config/erpSchema';
  * Rendered inside the existing drawer as one additional collapsible group, below
  * the legacy production/attendance menu. The legacy menu itself is not touched:
  * the ERP section is purely additive.
+ *
+ * It lists ONLY what the main-level menu does not already provide — currently
+ * Audit Log (see `ERP_SIDEBAR_KEYS` in config/erpMenu.js). Management Dashboard,
+ * Quality Control, Manpower Management, Cutting Department, Line Input & WIP and
+ * the rest all have a top-level entry of their own, so a second row here was a
+ * duplicate. Their routes and screens are untouched.
  *
  * Under the View-Only model every signed-in account sees every module: read
  * access is the baseline, so the section is no longer hidden from a general user.
@@ -38,8 +46,18 @@ export default function ErpNavGroup({ open, onToggle }) {
   // appear in the horizontal tab bar inside the page, so the sidebar shows the
   // module as ONE item. `children` is therefore collapsed to empty for a tabbed
   // module, which is what stops it rendering as an expandable accordion.
+  //
+  // ONLY the modules named in `ERP_SIDEBAR_KEYS` are listed here — today that is
+  // Audit Log alone. Every other module has a main-level entry of its own in the
+  // drawer (Management Dashboard, Quality Control, Manpower Management, Cutting
+  // Department, Line Input & WIP, …), so listing it again under this group was
+  // the duplicate this section used to carry. `hideInSidebar` still suppresses a
+  // module, so both flags have to agree before a row is drawn. The modules keep
+  // their routes and their screens — only the sidebar row is skipped.
   const modules = useMemo(
     () => LIVE_ERP_MODULES
+      .filter((m) => ERP_SIDEBAR_KEYS.includes(m.key))
+      .filter((m) => !m.hideInSidebar)
       .filter((m) => permissions.canView(m.key))
       .map((m) => ({
         ...m,
@@ -78,7 +96,12 @@ export default function ErpNavGroup({ open, onToggle }) {
   // module list is the full live set, so this is effectively the signed-out case.
   if (modules.length === 0 && upcoming.length === 0) return null;
 
-  const anyActive = modules.some((m) => isInsideModule(location.pathname, erpModulePath(m.key)));
+  // The group reads as active when the visitor is inside ANY live module — including
+  // one hidden from this list. Order Management is hidden here because the main-level
+  // menu owns the link, but landing on /erp/orders must still light the trail up.
+  const anyActive = LIVE_ERP_MODULES
+    .filter((m) => permissions.canView(m.key))
+    .some((m) => isInsideModule(location.pathname, erpModulePath(m.key)));
 
   return (
     <div className="sidebar-group">
@@ -88,7 +111,7 @@ export default function ErpNavGroup({ open, onToggle }) {
         aria-expanded={open}
         aria-label="ROBIUL GARMENTS ERP modules"
       >
-        <span>🏭 ROBiUL GARMENTS ERP</span>
+        <span>🏭 ROBIUL GARMENTS ERP</span>
         <span className="chev">{open ? '▾' : '▸'}</span>
       </button>
 

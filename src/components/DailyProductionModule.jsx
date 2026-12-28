@@ -1,14 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { useData } from '../context/DataContext';
 import { useRole } from '../context/RoleContext';
-import { buildDailyProductionRecord, emptyHourly, computeDailySummary } from '../config/dailyProductionForm';
+import { buildDailyProductionRecord, emptyHourly, computeDailySummary, employeeOptions as buildEmployeeOptions } from '../config/dailyProductionForm';
 import { downloadDailyProductionWorkbook } from '../utils/dailyProductionExcel';
 import { DailyProductionForm, DailyProductionDetail } from './DailyProductionSheet';
 import ProductionGroupTable, { ProductionGroupTableHead } from './ProductionGroupTable';
 import {
   COLLECTIONS,
-  selectableOrders,
-  orderLabel,
+  styleSelectorOptions,
+  findOrderBySelection,
   orderPrefill,
   findOrderByStyle,
   processNamesForStyle,
@@ -77,12 +77,7 @@ export default function DailyProductionModule({ category, item }) {
    * a supervisor checks a PO against before they commit to it.
    */
   const orderOptions = useMemo(
-    () => selectableOrders(orders).map((o) => ({
-      value: o.style || o.order_no,
-      label: orderLabel(o),
-      hint: [o.buyer, o.qty ? `${o.qty} pcs` : ''].filter(Boolean).join(' · '),
-      order: o,
-    })),
+    () => styleSelectorOptions(orders),
     [orders],
   );
 
@@ -122,6 +117,15 @@ export default function DailyProductionModule({ category, item }) {
     });
   }, [processSheets, formValues?.style, formValues?.order_no, currentCapacity]);
 
+  // The Employee box lists the COMPLETE roster — the ID'd directory and the legacy
+  // name list together — so the modal and the page offer the same people.
+  const employeeDirectory = getData('employee-directory');
+  const employeeNames = getData('employees');
+  const employeeOptions = useMemo(
+    () => buildEmployeeOptions(employeeDirectory, employeeNames, formValues?.employee),
+    [employeeDirectory, employeeNames, formValues?.employee],
+  );
+
   function openAddForm() {
     setEditingId(null);
     setFormValues({
@@ -143,8 +147,11 @@ export default function DailyProductionModule({ category, item }) {
    * A field the supervisor has already typed is never blanked — `orderPrefill`
    * only returns values the order actually holds.
    */
-  function handleSelectOrder(style, option, prefill) {
-    const nextOrderNo = prefill.order_no || option?.order?.order_no || '';
+  function handleSelectOrder(orderId, option, prefill) {
+    const order = option?.order || findOrderBySelection(orders, orderId);
+    const style = order?.style || order?.styleNo || prefill.style || '';
+    const nextOrderNo = prefill.order_no || order?.order_no || order?.orderNo || '';
+    if (!order) return;
     const capacity = capacityForStyle(capacityRecords, { style, order_no: nextOrderNo });
     const validOps = processNamesForStyle(processSheets, { style, order_no: nextOrderNo });
 
@@ -153,7 +160,10 @@ export default function DailyProductionModule({ category, item }) {
       return {
         ...prev,
         ...prefill,
+        orderId: order.id ?? order.orderId ?? orderId,
+        order_id: order.id ?? order.orderId ?? orderId,
         style,
+        styleNo: style,
         order_no: nextOrderNo,
         working_hours: prev.working_hours || prefill.working_hours || DEFAULT_WORKING_HOURS,
         manpower: prev.manpower || capacity?.manpower || prefill.manpower || '',
@@ -273,6 +283,7 @@ export default function DailyProductionModule({ category, item }) {
             // has — one wiring, two screens.
             orderOptions={orderOptions}
             processOptions={processOptions}
+            employeeOptions={employeeOptions}
             onSelectOrder={handleSelectOrder}
             onSelectProcess={handleSelectProcess}
             capacity={currentCapacity}

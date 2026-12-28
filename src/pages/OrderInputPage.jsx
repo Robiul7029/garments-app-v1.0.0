@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useData } from '../context/DataContext';
 import { usePermissions } from '../context/PermissionContext';
 import { MODULE } from '../config/erpRoles';
@@ -8,51 +8,51 @@ import {
 } from '../config/orderWorkflow';
 import ColorTagInput from '../components/ColorTagInput';
 import SizeRangeInput from '../components/SizeRangeInput';
+import SupervisorSelect from '../components/SupervisorSelect';
+import { DIRECTORY_COLLECTION, supervisorNames } from '../config/employeeDirectory';
+// The widths and sticky classes of the frozen columns (`No.`, `Style No`, `Model Name`).
+// Shared with the Order List tab so both order tables dock identically.
+import { STICKY_WIDTHS, stickyClassFor } from '../components/OrderListTable';
 import { ConfirmDialog } from '../components/erp/Primitives';
+import CompactValueCell, { DEFAULT_VISIBLE } from '../components/CompactValueCell';
 
-/** How many recent months the board shows — the running month plus the two before it. */
-const BOARD_MONTHS = 3;
+// How many chips the board's Colour and Size Range cells show before the rest are
+// folded into the "+N more" badge — the same cap the Order List tab uses.
+const VISIBLE_MULTI_VALUES = DEFAULT_VISIBLE;
 
-/** The columns the recent-months board below the form shows, in order. */
+/** The columns the order board below the form shows, in order. */
 const BOARD_COLUMNS = [
   { name: 'style', label: 'Style No' },
   { name: 'order_no', label: 'Order No' },
+  { name: 'po_no', label: 'PO Number' },
   { name: 'buyer', label: 'Buyer' },
+  { name: 'model_no', label: 'Model Number' },
+  { name: 'model_name', label: 'Model Name' },
+  { name: 'work_type', label: 'Work Type / Product Description' },
+  { name: 'product_type', label: 'Pants Type / Product Category' },
   { name: 'item', label: 'Product / Item' },
   { name: 'qty', label: 'PO Qty', type: 'number' },
   { name: 'color', label: 'Color', type: 'color-tags' },
   { name: 'size_range', label: 'Size Range', type: 'size-multi' },
+  // Saved with the order, so it is shown here too — otherwise a value the user
+  // picked is invisible on the very board that lists the order.
+  { name: 'wash_type', label: 'Wash / Non-Wash' },
   { name: 'order_date', label: 'Order Date' },
   { name: 'ship_date', label: 'Delivery Date' },
 ];
 
-/**
- * The "YYYY-MM" keys for the last `count` months, newest first.
- *
- * The board shows the running month AND the two before it, so an order raised
- * last month does not vanish the moment the calendar turns. "Which month is it"
- * is the machine's own month, so the window follows the calendar the factory is
- * working in rather than a month the user must pick.
- */
-function recentMonthKeys(count = BOARD_MONTHS) {
-  const now = new Date();
-  return Array.from({ length: count }, (_, i) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  });
-}
+function compareRecentOrders(left, right) {
+  const leftDate = String(left.order_date || left.start_date || '').slice(0, 10);
+  const rightDate = String(right.order_date || right.start_date || '').slice(0, 10);
+  const byOrderDate = rightDate.localeCompare(leftDate);
+  if (byOrderDate) return byOrderDate;
 
-/** The "2026-10" key for a stored date, or '' when there is none. */
-function monthKeyOf(value) {
-  const raw = String(value || '').trim();
-  return /^\d{4}-\d{2}/.test(raw) ? raw.slice(0, 7) : '';
-}
-
-/** "2026-10" -> "October 2026", for the board's heading. */
-function monthLabel(key) {
-  const [y, m] = String(key).split('-').map(Number);
-  if (!y || !m) return key;
-  return new Date(y, m - 1, 1).toLocaleString('en-GB', { month: 'long', year: 'numeric' });
+  const leftId = Number(left.id);
+  const rightId = Number(right.id);
+  if (Number.isFinite(leftId) && Number.isFinite(rightId) && leftId !== rightId) {
+    return rightId - leftId;
+  }
+  return String(right.id || '').localeCompare(String(left.id || ''));
 }
 // Shared with Daily Production and the read-only Full Sheet, so the same stored
 // value renders identically everywhere rather than three slightly different ways.
@@ -61,8 +61,8 @@ function monthLabel(key) {
  * Order Management → Order Input.
  *
  * The order master. Everything a downstream screen needs about a style is
- * captured here once — Buyer, Order No, Style, Item, Color, Size Range, PO Qty,
- * Floor, Line, Shift and Supervisor — and saved so the rest of the app can
+ * captured here once — Buyer, Order No, PO Number, Style, Model, Product,
+ * Color, Size Range, PO Qty, Floor, Line, Shift and Supervisor — and saved so the rest of the app can
  * reference it by style rather than have it retyped on every production entry.
  *
  * Writes to `order-model`, the collection the app already used, so the Delivery,
@@ -100,32 +100,37 @@ export default function OrderInputPage({ category, item }) {
     console.warn('[OrderInput] Permission helpers are missing from the provider; the page is rendered read-only.');
   }, [permissions]);
   const allRows = getData(COLLECTIONS.ORDERS);
-  const employees = getData('employees');
-  // The RECENT MONTHS window — the running month plus the two before it.
-  const windowMonths = useMemo(() => recentMonthKeys(BOARD_MONTHS), []);
-  // The board shows everything entered in the last three months, newest first, so
-  // an order raised this month AND the two prior months stays in view here. Older
-  // orders are found on the Order List tab, whose month filter looks them up.
-  const rows = useMemo(
-    () => allRows
-      .filter((r) => {
-        const key = monthKeyOf(r.order_date) || monthKeyOf(r.start_date);
-        return windowMonths.includes(key);
-      })
-      .sort((a, b) => String(b.order_date || b.start_date || '').localeCompare(String(a.order_date || a.start_date || ''))),
-    [allRows, windowMonths],
+  /**
+   * The Supervisor dropdown's options: everyone in the Manpower Management directory whose
+   * designation is "Supervisor".
+   *
+   * Read LIVE from the same `employee-directory` collection that screen writes, so a
+   * supervisor added, re-graded or deactivated there changes this list without any second
+   * copy to keep in step. An empty list is a real answer — "nobody is graded Supervisor
+   * yet" — and the field says so rather than silently offering every employee.
+   */
+  const supervisors = useMemo(
+    () => supervisorNames(getData(DIRECTORY_COLLECTION)),
+    // `getData` is a new function whenever the store changes, so the list follows the
+    // directory live without a second subscription of its own.
+    [getData],
   );
-  // A short, human label for the window, e.g. "August – October 2026".
-  const windowLabel = useMemo(() => {
-    const newest = windowMonths[0];
-    const oldest = windowMonths[windowMonths.length - 1];
-    if (newest.slice(0, 4) === oldest.slice(0, 4)) {
-      return `${monthLabel(oldest).split(' ')[0]} – ${monthLabel(newest)}`;
-    }
-    return `${monthLabel(oldest)} – ${monthLabel(newest)}`;
-  }, [windowMonths]);
+  // Keep the full order input history visible, with the most recent order dates first.
+  const rows = useMemo(
+    () => [...allRows].sort(compareRecentOrders),
+    [allRows],
+  );
 
-  const blank = useMemo(() => ({ order_date: new Date().toISOString().slice(0, 10), qty: '' }), []);
+  const blank = useMemo(() => {
+    const next = { order_date: new Date().toISOString().slice(0, 10), qty: '' };
+    // A field that declares `defaultValue` (Wash / Non-Wash) opens on it, so the
+    // box reads "Wash" until the user picks something else — and the empty row
+    // in the select still lets them clear it if they do not want to decide yet.
+    ORDER_FIELDS.forEach((f) => {
+      if (f.defaultValue !== undefined) next[f.name] = f.defaultValue;
+    });
+    return next;
+  }, []);
   const [form, setForm] = useState(blank);
   const [editingId, setEditingId] = useState(null);
   const [notice, setNotice] = useState('');
@@ -212,6 +217,16 @@ export default function OrderInputPage({ category, item }) {
     setActiveError((prev) => (prev && prev.name === field ? null : prev));
   }
 
+  /**
+   * The declared default of a field that has one (Wash / Non-Wash opens on "Wash").
+   * The empty row in the select still lets the user clear it, and this is what an
+   * empty value is saved as.
+   */
+  function defaultOf(name) {
+    return ORDER_FIELDS.find((f) => f.name === name)?.defaultValue;
+  }
+
+  /** Cancel / after-save: back to an empty form, with every default re-applied. */
   function reset() {
     setForm(blank);
     setEditingId(null);
@@ -256,6 +271,14 @@ export default function OrderInputPage({ category, item }) {
     const record = {
       ...form,
       style,
+      po_no: String(form.po_no || '').trim(),
+      model_no: String(form.model_no || '').trim(),
+      model_name: String(form.model_name || '').trim(),
+      work_type: String(form.work_type || '').trim(),
+      product_type: String(form.product_type || '').trim(),
+      // An untouched Wash / Non-Wash box is saved as its default (Wash) rather than
+      // as an empty string, so every downstream reader gets a real value.
+      wash_type: String(form.wash_type || defaultOf('wash_type') || '').trim(),
       qty: Number(form.qty) || 0,
       // Keep `start_date` in step with `order_date`: older screens read start_date.
       start_date: form.order_date || form.start_date || '',
@@ -350,11 +373,188 @@ export default function OrderInputPage({ category, item }) {
     setPendingDelete(null);
   }
 
+  /**
+   * The order form card, MEMOISED.
+   *
+   * Everything it reads is listed in the dependency array below, so React re-renders it
+   * only when something it SHOWS has changed. That is what stops a keystroke typed in a
+   * child — the size/colour "Add" box, which keeps its text in its OWN local state —
+   * from rebuilding this card: the state changes, this card's output does not, and the
+   * input holding the caret stays mounted instead of being replaced under the user.
+   */
+  const formCard = useMemo(() => {
+    // Only a role that may write ever gets the form. A View-Only user has
+    // `canWrite` false, so neither this card nor the "+ Add Order Input"
+    // button exists in the tree for them.
+    if (!formOpen || !canWrite) return null;
+
+    return (
+      <form id="oi-form-card" className={`dp-entry-card oi-form${editingId ? ' oi-form-editing' : ''}`} onSubmit={submit}>
+        <h3 className="dp-recent-title">
+          {editingId ? `✏️ Edit order — ${form.style || ''}`.trim() : '+ Add Order Input'}
+        </h3>
+        {ORDER_FORM_GROUPS.map((group) => (
+          <section key={group.key} className="dp-section">
+            <h4 className="dp-section-title">{group.title}</h4>
+            <div className="dp-detail-grid">
+              {ORDER_FIELDS.filter((f) => f.group === group.key).map((field) => {
+                const value = form[field.name] ?? '';
+                // Only the ONE field the check stopped on is flagged. Every
+                // other box, filled or empty, renders untouched.
+                const flagged = activeError?.name === field.name;
+                const message = flagged ? activeError.message : '';
+                // Colour and Size Range each take TWO standard columns, so
+                // their boxes match the width of the single fields above them
+                // exactly (Buyer, Order No, Style No, Product). A tag row plus
+                // a counter needs a little more room than a plain text input,
+                // and two columns is precisely that — the grid stays uniform
+                // instead of stretching them to the full form width.
+                const wide = field.type === 'color-tags' || field.type === 'size-multi';
+                // Shared props for the plain inputs and selects below. The two
+                // custom controls (colour dropdown, size dropdown) take `value`
+                // and `onChange` as a string instead of an event, so they are
+                // wired separately rather than through this object.
+                const common = {
+                  id: `oi-${field.name}`,
+                  value,
+                  onChange: (e) => set(field.name, e.target.value),
+                  // Only an EMPTY flagged field is aria-invalid. A duplicate
+                  // style is wrong on a field that is filled, and telling a
+                  // screen reader it is empty would be a lie.
+                  'aria-invalid': flagged && isBlank(field) ? true : undefined,
+                  'aria-describedby': flagged ? `oi-err-${field.name}` : undefined,
+                };
+                // The two multi-value fields hold a CLICK-driven dropdown, so
+                // they must NOT sit inside a <label>: a label forwards every
+                // click to its first control, which would re-toggle the menu
+                // shut as soon as an option was ticked. A role="group" wrapper
+                // keeps the caption association without that behaviour.
+                const Wrapper = wide ? 'div' : 'label';
+                const wrapperProps = wide
+                  ? { role: 'group', 'aria-label': field.label, 'data-multi-field': field.name }
+                  : {};
+                return (
+                  <Wrapper
+                    {...wrapperProps}
+                    id={`wrap-oi-${field.name}`}
+                    // `.has-error` carries the red border while the popup is
+                    // up; the popup itself is absolutely positioned so it
+                    // floats over the form instead of pushing the grid rows
+                    // around as it appears and disappears.
+                    className={`form-field oi-field${wide ? ' oi-field-multi' : ''}${field.wrapRow ? ' oi-field-break' : ''}${flagged ? ' is-invalid has-error' : ''}`}
+                    key={field.name}
+                  >
+                    <span>
+                      {field.label}
+                      {field.required && <em className="req-star"> *</em>}
+                    </span>
+
+                    {/* Colour: one order carries several. */}
+                    {field.type === 'color-tags' ? (
+                      <ColorTagInput
+                        id={`oi-${field.name}`}
+                        value={value}
+                        onChange={(next) => set(field.name, next)}
+                        placeholder="Select colours…"
+                        ariaLabel="Colours on this order"
+                      />
+                    ) : field.type === 'size-multi' ? (
+                      /* Size range: routinely 8–10 sizes, chosen from a
+                         checkbox dropdown rather than a box that truncates. */
+                      <SizeRangeInput
+                        id={`oi-${field.name}`}
+                        value={value}
+                        onChange={(next) => set(field.name, next)}
+                        ariaLabel="Size range for this order"
+                      />
+                    ) : field.type === 'select' ? (
+                      <select {...common}>
+                        {/* A field that carries its own default keeps an empty row
+                            so it can be put back to no choice; every other
+                            select simply reads "Select…" until one is picked. */}
+                        <option value="">{field.defaultValue === undefined ? 'Select…' : '—'}</option>
+                        {field.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                    ) : field.type === 'supervisor-select' ? (
+                      /* Supervisor: a click-opened list of the people graded "Supervisor"
+                         in Manpower Management — not every employee, and not a free-text
+                         box that would accept a name that is nobody. */
+                      <SupervisorSelect
+                        id={`oi-${field.name}`}
+                        value={value}
+                        onChange={(next) => set(field.name, next)}
+                        options={supervisors}
+                        placeholder={field.placeholder || 'Select Supervisor'}
+                        ariaLabel="Supervisor for this order"
+                      />
+                    ) : (
+                      <>
+                        <input
+                          type={field.type === 'number' ? 'number' : field.type}
+                          list={field.name === 'buyer' ? 'oi-buyers' : undefined}
+                          {...common}
+                          placeholder={field.placeholder || ''}
+                        />
+                        {field.name === 'buyer' && (
+                          <datalist id="oi-buyers">{buyers.map((b) => <option key={b} value={b} />)}</datalist>
+                        )}
+                      </>
+                    )}
+
+                    {/* The floating prompt. Anchored to the field it is about,
+                        keyed on the nonce so it replays when Save is pressed
+                        again on the same unfilled field, and removed entirely
+                        once the field holds a value. */}
+                    {flagged && (
+                      <span
+                        className="oi-tooltip"
+                        id={`oi-err-${field.name}`}
+                        role="alert"
+                        aria-live="assertive"
+                        key={errorNonce}
+                      >
+                        <span aria-hidden="true">⚠</span>
+                        {message}
+                      </span>
+                    )}
+                  </Wrapper>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+
+        {/* What the order resolves to: colours × sizes. Stated plainly because
+            a multi-value field is easy to under-fill, and the count is the
+            quickest check that nothing was left out. */}
+        <VariantSummary form={form} />
+
+        <div className="form-actions">
+          <button type="submit" className="btn btn-primary">
+            {editingId ? 'Save Changes' : 'Save Order'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => { reset(); setFormOpen(false); }}
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
+  }, [formOpen, canWrite, form, editingId, activeError, errorNonce, supervisors, buyers]);
+
   return (
     <div className="module">
-      <div className="module-header">
-        <h2 style={{ margin: 0 }}>{item.icon} {item.label}</h2>
-      </div>
+      {/* The heading is optional: the ERP tab host already names the screen, so
+          it passes no `item` and the board starts directly under the tab bar
+          rather than under a second copy of the same title. */}
+      {item?.label && (
+        <div className="module-header">
+          <h2 style={{ margin: 0 }}>{item.icon} {item.label}</h2>
+        </div>
+      )}
 
       {notice && <div className="erp-notice erp-notice-success dp-notice">{notice}</div>}
 
@@ -363,171 +563,20 @@ export default function OrderInputPage({ category, item }) {
           floating above them on its own. The form is collapsed until it is
           clicked, and hidden while the form is open because the form carries its
           own Save/Cancel. */}
-      {/* The form is only built for a role that may write. A View-Only user
-          never reaches it: `canWrite` is false, so neither the collapsed
-          "+ Add Order Input" button nor this form exists in the tree. */}
-      {canWrite ? (
-        formOpen && (
-        <form id="oi-form-card" className={`dp-entry-card oi-form${editingId ? ' oi-form-editing' : ''}`} onSubmit={submit}>
-          <h3 className="dp-recent-title">
-            {editingId ? `✏️ Edit order — ${form.style || ''}`.trim() : '+ Add Order Input'}
-          </h3>
-          {ORDER_FORM_GROUPS.map((group) => (
-            <section key={group.key} className="dp-section">
-              <h4 className="dp-section-title">{group.title}</h4>
-              <div className="dp-detail-grid">
-                {ORDER_FIELDS.filter((f) => f.group === group.key).map((field) => {
-                  const value = form[field.name] ?? '';
-                  // Only the ONE field the check stopped on is flagged. Every
-                  // other box, filled or empty, renders untouched.
-                  const flagged = activeError?.name === field.name;
-                  const message = flagged ? activeError.message : '';
-                  // Colour and Size Range each take TWO standard columns, so
-                  // their boxes match the width of the single fields above them
-                  // exactly (Buyer, Order No, Style No, Product). A tag row plus
-                  // a counter needs a little more room than a plain text input,
-                  // and two columns is precisely that — the grid stays uniform
-                  // instead of stretching them to the full form width.
-                  const wide = field.type === 'color-tags' || field.type === 'size-multi';
-                  // Shared props for the plain inputs and selects below. The two
-                  // custom controls (colour dropdown, size dropdown) take `value`
-                  // and `onChange` as a string instead of an event, so they are
-                  // wired separately rather than through this object.
-                  const common = {
-                    id: `oi-${field.name}`,
-                    value,
-                    onChange: (e) => set(field.name, e.target.value),
-                    // Only an EMPTY flagged field is aria-invalid. A duplicate
-                    // style is wrong on a field that is filled, and telling a
-                    // screen reader it is empty would be a lie.
-                    'aria-invalid': flagged && isBlank(field) ? true : undefined,
-                    'aria-describedby': flagged ? `oi-err-${field.name}` : undefined,
-                  };
-                  // The two multi-value fields hold a CLICK-driven dropdown, so
-                  // they must NOT sit inside a <label>: a label forwards every
-                  // click to its first control, which would re-toggle the menu
-                  // shut as soon as an option was ticked. A role="group" wrapper
-                  // keeps the caption association without that behaviour.
-                  const Wrapper = wide ? 'div' : 'label';
-                  const wrapperProps = wide
-                    ? { role: 'group', 'aria-label': field.label, 'data-multi-field': field.name }
-                    : {};
-                  return (
-                    <Wrapper
-                      {...wrapperProps}
-                      id={`wrap-oi-${field.name}`}
-                      // `.has-error` carries the red border while the popup is
-                      // up; the popup itself is absolutely positioned so it
-                      // floats over the form instead of pushing the grid rows
-                      // around as it appears and disappears.
-                      className={`form-field oi-field${wide ? ' oi-field-multi' : ''}${flagged ? ' is-invalid has-error' : ''}`}
-                      key={field.name}
-                    >
-                      <span>
-                        {field.label}
-                        {field.required && <em className="req-star"> *</em>}
-                      </span>
-
-                      {/* Colour: one order carries several. */}
-                      {field.type === 'color-tags' ? (
-                        <ColorTagInput
-                          id={`oi-${field.name}`}
-                          value={value}
-                          onChange={(next) => set(field.name, next)}
-                          placeholder="Select colours…"
-                          ariaLabel="Colours on this order"
-                        />
-                      ) : field.type === 'size-multi' ? (
-                        /* Size range: routinely 8–10 sizes, chosen from a
-                           checkbox dropdown rather than a box that truncates. */
-                        <SizeRangeInput
-                          id={`oi-${field.name}`}
-                          value={value}
-                          onChange={(next) => set(field.name, next)}
-                          ariaLabel="Size range for this order"
-                        />
-                      ) : field.type === 'select' ? (
-                        <select {...common}>
-                          <option value="">Select…</option>
-                          {field.options.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </select>
-                      ) : field.type === 'employee-select' ? (
-                        <>
-                          <input list={`oi-list-${field.name}`} {...common} placeholder={field.placeholder || ''} />
-                          <datalist id={`oi-list-${field.name}`}>
-                            {employees.map((e) => <option key={e} value={e} />)}
-                          </datalist>
-                        </>
-                      ) : (
-                        <>
-                          <input
-                            type={field.type === 'number' ? 'number' : field.type}
-                            list={field.name === 'buyer' ? 'oi-buyers' : undefined}
-                            {...common}
-                            placeholder={field.placeholder || ''}
-                          />
-                          {field.name === 'buyer' && (
-                            <datalist id="oi-buyers">{buyers.map((b) => <option key={b} value={b} />)}</datalist>
-                          )}
-                        </>
-                      )}
-
-                      {/* The floating prompt. Anchored to the field it is about,
-                          keyed on the nonce so it replays when Save is pressed
-                          again on the same unfilled field, and removed entirely
-                          once the field holds a value. */}
-                      {flagged && (
-                        <span
-                          className="oi-tooltip"
-                          id={`oi-err-${field.name}`}
-                          role="alert"
-                          aria-live="assertive"
-                          key={errorNonce}
-                        >
-                          <span aria-hidden="true">⚠</span>
-                          {message}
-                        </span>
-                      )}
-                    </Wrapper>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-
-          {/* What the order resolves to: colours × sizes. Stated plainly because
-              a multi-value field is easy to under-fill, and the count is the
-              quickest check that nothing was left out. */}
-          <VariantSummary form={form} />
-
-          <div className="form-actions">
-            <button type="submit" className="btn btn-primary">
-              {editingId ? 'Save Changes' : 'Save Order'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => { reset(); setFormOpen(false); }}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-        )
-      ) : (
+      {formCard}
+      {!canWrite && (
         <div className="erp-notice erp-notice-info dp-notice">
           <span aria-hidden="true">🔒</span>
           <span>View only — your role can read the order master but not change it.</span>
         </div>
       )}
-      {/* The board of the LAST THREE MONTHS — the running month and the two
-          before it, newest first. Every row can be edited or deleted from here
-          without leaving the tab; both actions write to the same `order-model`
-          store the Order List tab reads, so the two views stay in step. */}
+      {/* All order inputs stay visible, newest first. Every row can be edited or
+          deleted from here without leaving the tab; both actions write to the
+          same `order-model` store the Order List tab reads. */}
       <div className="oi-current">
         <div className="oi-list-bar">
           <span className="oi-list-count">
-            {windowLabel} · {rows.length} order{rows.length === 1 ? '' : 's'} in the last {BOARD_MONTHS} months
+            All orders · {rows.length} order{rows.length === 1 ? '' : 's'}
           </span>
           {canCreate && !formOpen && (
             <div className="module-actions" style={{ margin: 0 }}>
@@ -540,24 +589,40 @@ export default function OrderInputPage({ category, item }) {
 
         <div className="table-wrap">
           <table className="dp-table oi-table">
+            <colgroup>
+              {/* The frozen columns' widths, matched to the cumulative `left` offsets
+                  in the stylesheet. The column ORDER is untouched. */}
+              <col style={{ width: `${STICKY_WIDTHS.no}px` }} />
+              {BOARD_COLUMNS.map((c) => (
+                <col key={`col-${c.name}`} style={STICKY_WIDTHS[c.name] ? { width: `${STICKY_WIDTHS[c.name]}px` } : undefined} />
+              ))}
+              {canWrite && <col />}
+            </colgroup>
             <thead>
               <tr>
-                {BOARD_COLUMNS.map((c) => <th key={c.name}>{c.label}</th>)}
+                <th className="oi-sticky-col oi-sticky-1">No.</th>
+                {BOARD_COLUMNS.map((c) => (
+                  <th key={c.name} className={stickyClassFor(c.name)}>{c.label}</th>
+                ))}
                 {canWrite && <th className="oi-actions-head">Actions</th>}
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={BOARD_COLUMNS.length + (canWrite ? 1 : 0)} className="empty-row">
-                    No orders in the last {BOARD_MONTHS} months ({windowLabel}). Use “+ Add Order Input” to raise one.
+                  <td colSpan={BOARD_COLUMNS.length + (canWrite ? 1 : 0) + 1} className="empty-row">
+                    No orders yet. Use “+ Add Order Input” to raise one.
                   </td>
                 </tr>
               )}
-              {rows.map((row) => (
+              {rows.map((row, index) => (
                 <tr key={row.id}>
+                  <td className="oi-sticky-col oi-sticky-1">{index + 1}</td>
                   {BOARD_COLUMNS.map((c) => (
-                    <td key={c.name} className={c.type === 'number' ? 'mono-cell' : undefined}>
+                    <td
+                      key={c.name}
+                      className={[c.type === 'number' ? 'mono-cell' : '', stickyClassFor(c.name)].filter(Boolean).join(' ') || undefined}
+                    >
                       <BoardCell field={c} row={row} />
                     </td>
                   ))}
@@ -650,12 +715,24 @@ function TrashIcon() {
  */
 function BoardCell({ field, row }) {
   if (field.type === 'color-tags' || field.type === 'size-multi') {
-    const parts = field.type === 'color-tags' ? colorsOf(row) : sizesOf(row);
+    const isSize = field.type === 'size-multi';
+    const parts = isSize ? sizesOf(row) : colorsOf(row);
     if (parts.length === 0) return '—';
+    // THE SAME compact cell the Order List tab uses: at most three chips, then a
+    // "+N more" badge that opens the full list in a dialog.
+    //
+    // This board used to print EVERY value, which is why a style carrying thirty
+    // sizes made one row hundreds of pixels tall and pushed every other column out
+    // of position. Both order tables now share one control, so the two views of the
+    // same record read the same way and a long size run cannot break either of them.
+    const context = [row.style, row.order_no].filter(Boolean).join(' · ');
     return (
-      <span className="mv-cell">
-        {parts.map((p) => <span key={p} className="mv-chip">{p}</span>)}
-      </span>
+      <CompactValueCell
+        values={parts}
+        tone={isSize ? 'size' : 'color'}
+        visible={VISIBLE_MULTI_VALUES}
+        context={context}
+      />
     );
   }
   const value = orderValue(row, field.name);
@@ -671,23 +748,28 @@ function BoardCell({ field, row }) {
  */
 function VariantSummary({ form }) {
   const counts = variantsOf(form);
-  if (counts.colors === 0 && counts.sizes === 0) return null;
+  // Present but EMPTY rather than unmounted.
+  //
+  // This block sits after the two multi-value fields in the form card. Returning
+  // null made it disappear the moment the first colour or size was ticked — a
+  // sibling leaving the tree mid-gesture, right as the modal that ticked it was
+  // open in a portal above it. Keeping the node (with its figures blank) means a
+  // toggle only ever changes text, never the shape of the card the controls live in.
+  const empty = counts.colors === 0 && counts.sizes === 0;
   return (
     <div className="dp-entry-metrics" style={{ marginTop: 4 }}>
       <div className="dp-metric">
         <span className="dp-metric-label">Colours</span>
-        <span className="dp-metric-value">{counts.colors}</span>
+        <span className="dp-metric-value">{empty ? '—' : counts.colors}</span>
       </div>
       <div className="dp-metric">
         <span className="dp-metric-label">Sizes</span>
-        <span className="dp-metric-value">{counts.sizes}</span>
+        <span className="dp-metric-value">{empty ? '—' : counts.sizes}</span>
       </div>
       <div className="dp-metric">
         <span className="dp-metric-label">Size / colour combinations</span>
-        <span className="dp-metric-value">{counts.combinations}</span>
+        <span className="dp-metric-value">{empty ? '—' : counts.combinations}</span>
       </div>
     </div>
   );
 }
-
-

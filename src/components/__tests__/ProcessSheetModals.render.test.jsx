@@ -98,8 +98,18 @@ describe('the Edit dialog', () => {
   it('offers the style picker and the file name', () => {
     const html = render({ mode: 'edit' });
     expect(html).toContain('Edit sheet — STY-1001');
-    expect(html).toContain('Style / Order');
+    expect(html).toContain('Style No');
     expect(html).toContain('File name');
+    expect(html).toContain('aria-label="Select a style for this process sheet"');
+    expect(html).toContain('<span class="ss-value">STY-1001</span>');
+  });
+
+  it('disambiguates duplicate styles by order number while retaining ID values', () => {
+    const html = render({
+      mode: 'edit',
+      orders: [...ORDERS, { id: 3, style: 'STY-1001', order_no: 'PO-106', buyer: 'Zara', qty: 900 }],
+    });
+    expect(html).toContain('<span class="ss-value">STY-1001 — PO-105</span>');
   });
 
   it('pre-fills the current file name', () => {
