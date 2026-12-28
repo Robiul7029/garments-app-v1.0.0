@@ -1,0 +1,63 @@
+.im-panel {
+  margin-bottom: 16px;
+  padding: 16px;
+  background: var(--erp-panel);
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius);
+}
+
+.im-heading h2 {
+  margin: 0;
+  color: var(--erp-text);
+  font-size: 15px;
+}
+
+.im-heading p,
+.im-footnote,
+.im-empty {
+  margin: 5px 0 0;
+  color: var(--erp-muted);
+  font-size: 12px;
+}
+
+.im-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  align-items: end;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.im-form .form-field { min-width: 0; }
+.im-remarks { grid-column: span 2; }
+
+.im-error {
+  display: block;
+  margin-top: 4px;
+  color: #f87171;
+}
+
+.im-balance {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--erp-muted);
+  font-size: 11px;
+}
+
+.im-balance strong {
+  color: var(--erp-text);
+  font: 700 14px 'JetBrains Mono', monospace;
+}
+
+.im-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.im-footnote { margin-top: 12px; }
+
+@media (max-width: 600px) {
+  .im-panel { padding: 12px; }
+  .im-remarks { grid-column: 1 / -1; }
+}

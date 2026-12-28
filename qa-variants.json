@@ -1,0 +1,34 @@
+[
+  {
+    "label": "asis",
+    "pages": 1,
+    "titleCountInPdf": 2,
+    "htmlHeight": 720,
+    "blockBreakAfter": "auto",
+    "sheetPosition": "absolute"
+  },
+  {
+    "label": "no-break",
+    "pages": 1,
+    "titleCountInPdf": 2,
+    "htmlHeight": 720,
+    "blockBreakAfter": "auto",
+    "sheetPosition": "absolute"
+  },
+  {
+    "label": "no-absolute",
+    "pages": 2,
+    "titleCountInPdf": 3,
+    "htmlHeight": 739,
+    "blockBreakAfter": "auto",
+    "sheetPosition": "static"
+  },
+  {
+    "label": "no-absolute-no-break",
+    "pages": 2,
+    "titleCountInPdf": 3,
+    "htmlHeight": 739,
+    "blockBreakAfter": "auto",
+    "sheetPosition": "static"
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "hits": [
+    {
+      "tag": "h1",
+      "cls": "attendance-print-title",
+      "text": "Smart Attendance — Monthly Report",
+      "display": "block",
+      "position": "static",
+      "visibility": "visible",
+      "top": 0,
+      "height": 21,
+      "chain": "body.print-single-worker > div.app-content > div.module > div.attendance-modal-backdrop > section.attendance-modal > section.attendance-print-sheet > div.attendance-print-block > div.attendance-print-head > h1.attendance-print-title"
+    }
+  ],
+  "sheetCount": 2
+}

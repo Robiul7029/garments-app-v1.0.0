@@ -1,0 +1,750 @@
+.report-date-range {
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.report-date-range .form-field {
+  min-width: 160px;
+}
+
+.report-range-note {
+  padding: 0 0 10px;
+  color: #8290a0;
+  font-size: 11px;
+}
+
+@media print {
+  .erp-filter-bar,
+  .erp-page-actions,
+  .erp-notice,
+  .erp-panel-foot {
+    display: none !important;
+  }
+
+  .erp-page-header,
+  .erp-panel,
+  .erp-stat-grid {
+    color: #111 !important;
+    background: #fff !important;
+    border-color: #bbb !important;
+    box-shadow: none !important;
+  }
+
+  .erp-table-wrap {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .erp-table {
+    width: 100% !important;
+    color: #111 !important;
+    font-size: 9pt !important;
+  }
+
+  .erp-table th,
+  .erp-table td {
+    color: #111 !important;
+    background: #fff !important;
+    border-color: #bbb !important;
+  }
+
+  /* ---------- Attendance register page ----------
+     Nothing is switched on here by orientation: the sheet, its columns and its page size all
+     come from the layout class described in the LIVE PRINT PREVIEW block below, so the screen
+     and the paper cannot disagree. This block only makes the sheet printable. */
+  .print-register {
+    box-sizing: border-box;
+    padding: 8mm !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  .print-register-table-wrap {
+    width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .print-register-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    font-size: 8pt !important;
+  }
+
+  /* Worker ID / Worker Name / Department take the width the day columns do not need;
+     landscape has room for a wider name, portrait keeps the same grid readable. */
+  .print-register-table th:nth-child(1),
+  .print-register-table td:nth-child(1) { width: 22mm !important; }
+
+  .print-register-table th:nth-child(2),
+  .print-register-table td:nth-child(2) { width: 34mm !important; }
+
+  .print-register-table th:nth-child(3),
+  .print-register-table td:nth-child(3) { width: 18mm !important; }
+
+  .print-register-table th,
+  .print-register-table td {
+    padding: 2px 1px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: clip !important;
+    font-size: 7.5pt !important;
+  }
+
+  .print-register-name {
+    white-space: normal !important;
+    word-break: break-word !important;
+  }
+
+  /* A printed sheet has no scroll region: nothing is frozen and nothing is sticky. */
+  .print-register-table thead th,
+  .print-register-table .print-register-sticky {
+    position: static !important;
+  }
+
+  .print-register-header {
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+
+  .print-register-footer {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  /* The preview frame's screen scale is undone on paper: the sheet lays out 1:1 at its
+     millimetre size, which is what the width classes below define. */
+  .print-register { zoom: 1 !important; }
+}
+
+/* ============================================================
+   LIVE PRINT PREVIEW
+
+   These rules are deliberately OUTSIDE `@media print`: the register is the preview. It is
+   drawn as a white sheet of paper at its real millimetre width, inside a frame that scrolls
+   horizontally when the sheet is wider than the window, and the screen script scales it to
+   fit. What the user switches between — Portrait and Landscape — is exactly what the print
+   job will lay out, because the page size, the sheet width and the column widths all come
+   from the same `is-portrait` / `is-landscape` class.
+   ============================================================ */
+.register-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 24px 0 10px;
+}
+
+.register-preview-bar .hint { margin: 0; }
+
+.print-sheet-frame {
+  max-width: 100%;
+  padding: 14px;
+  overflow-x: auto;
+  background: #0a0e13;
+  border: 1px solid #1c2530;
+  border-radius: 12px;
+}
+
+/* ---------- THE SHEET ITSELF: one set of rules for screen AND paper ----------
+
+   The register has up to 31 day columns plus the worker details, so it is designed for a
+   sheet turned sideways. The chosen layout arrives as a class on `.print-register`
+   (`is-landscape` / `is-portrait`) from the screen's own toggle, so the preview and the job
+   read the SAME class.
+
+   Widths are millimetres, not percentages of the browser window: 420mm is A3 landscape and
+   210mm is A4 portrait. Older rules in the legacy sheet set the register's width by other
+   means, so these are declared `!important` — a sheet of paper does not get narrower because
+   the window is.
+
+   The one merged cell in the header ("Daily Status", spanning the 31 day columns) is what
+   makes the widths work: the middle column group takes whatever the fixed detail and total
+   columns leave, and the 31 day columns share it equally. Without that rule the merged header
+   swallows the width of the whole row and the table overflows. */
+/* The page box is its own size. `!important` because the legacy sheet sizes this element
+   from the surrounding column, and a sheet of paper does not get narrower because the
+   window is. On paper the padding is halved by the print job's own margin, so the sheet is
+   the printing area, not the whole sheet plus margins. */
+/* The screen shows a full sheet of paper, whatever the content height — that is what makes the
+   preview readable as a page. On paper this minimum is removed (see the print block below),
+   because there it is measured against the printing area and could be taller than the paper. */
+/* The sheet is stated in MILLIMETRES, not converted in calc(). `calc(420 * 96 / 25.4)` looks
+   right but the result is a plain number in CSS (a length needs a unit), so the browser dropped
+   it and the sheet fell back to 675px — 178mm, less than half an A3 landscape page. In mm the
+   value is unambiguous, and it is the same unit the print dialog reports. */
+.print-register.is-landscape {
+  width: 420mm;
+  min-height: 297mm;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+
+/* THE SHEET FOLLOWS THE PAPER THE DIALOG ACTUALLY USES.
+
+   The screen toggle is a preview aid; the print dialog can still be set to Portrait. When it is,
+   a 420mm landscape sheet cannot fit and the browser opens a second page — blank — which is the
+   "Total: 2 pages" seen in the real dialog.
+
+   A browser in Portrait media does not shrink a wide block: it paginates it. So on paper the
+   register is given the width of the paper being used, whichever round the preview happened to
+   show. The grid switches to its portrait behaviour below (narrow detail columns, tighter text). */
+@media print {
+  .print-register,
+  .print-register.is-landscape,
+  .print-register.is-portrait {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+}
+
+/* Portrait is 210mm wide — 190mm of printing area — so it prints a SUMMARY of the month, not
+   the 31-column day grid: every worker as one row of totals. See the JSX for the switch. The
+   table below is the ordinary kind, so its columns can be sized properly. */
+.print-register.is-portrait {
+  width: 210mm;
+  min-height: 297mm;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+
+.print-register-summary-table {
+  width: 100% !important;
+  table-layout: auto !important;
+  border-collapse: collapse !important;
+  font-size: 8pt !important;
+}
+
+.print-register-summary-table th,
+.print-register-summary-table td {
+  width: auto !important;
+  padding: 1.6mm 2mm !important;
+  font-size: 8pt !important;
+  line-height: 1.2 !important;
+  border: 1px solid #475569 !important;
+  white-space: nowrap !important;
+  overflow: visible !important;
+  text-align: center !important;
+}
+
+.print-register-summary-table th {
+  background: #e2e8f0 !important;
+  font-weight: 800 !important;
+  font-size: 7.5pt !important;
+  white-space: normal !important;
+}
+
+.print-register-summary-table td.print-register-name {
+  text-align: left !important;
+  white-space: normal !important;
+  word-break: break-word !important;
+}
+
+.print-register-summary-table tfoot td {
+  background: #e2e8f0 !important;
+  font-weight: 800 !important;
+}
+
+/* Portrait is the same grid on a 210mm-wide page. The browser fits it to the paper it is
+   given; nothing here shrinks the text to force it, because a 38-column sheet cannot be
+   squashed into half the width and stay readable. Landscape is the intended layout for a
+   full factory month. */
+
+.print-sheet-frame .print-register {
+  box-sizing: border-box;
+  /* Normal flow, NOT a flex column.
+
+     A flex container cannot be paginated: the browser refuses to split it, so a sheet taller
+     than the printing area is pushed WHOLE onto the next page. Measured in the print dialog:
+     that is the extra page in "Total: 3 pages" — one page for the table, then the sheet's own
+     remainder alone on a second, and the app's trailing content on a third. */
+  display: block;
+  padding: 8mm;
+  background: #fff;
+  color: #111;
+  border: 1px solid #cbd5e1;
+  border-radius: 2px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  text-align: left;
+}
+
+.print-sheet-frame .print-register-table-wrap {
+  max-height: none;
+  overflow: visible;
+}
+
+.print-sheet-frame .print-register-table {
+  width: 100%;
+  font-size: 8pt;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.print-sheet-frame .print-register-table th,
+.print-sheet-frame .print-register-table td {
+  padding: 2px 1px;
+  font-size: 7.5pt;
+  line-height: 1.25;
+  color: #111;
+  border: 1px solid #94a3b8;
+  /* The legacy sheet sets a 45px minimum on every cell; on a fixed-layout sheet the day
+     columns must be free to share the width the totals and details leave them. */
+  min-width: 0;
+  white-space: nowrap;
+  background: #fff;
+}
+
+/* `table-layout: fixed` derives every column from the FIRST row, so a blanket width would
+   hand all 38 columns an equal share. Only the three detail columns and the four totals are
+   pinned; the day columns share whatever the merged "Daily Status" header leaves them.
+
+   These are the LANDSCAPE widths. They carry !important because the legacy sheet sizes the
+   register's cells from the surrounding column, and an earlier copy of these rules (without
+   `thead`) lost to them — which is why every cell once came out at day-column width. */
+.print-sheet-frame .print-register-table th:nth-child(1),
+.print-sheet-frame .print-register-table td:nth-child(1) { width: 22mm !important; }
+
+.print-sheet-frame .print-register-table th:nth-child(2),
+.print-sheet-frame .print-register-table td:nth-child(2) { width: 34mm !important; }
+
+.print-sheet-frame .print-register-table th:nth-child(3),
+.print-sheet-frame .print-register-table td:nth-child(3) { width: 18mm !important; }
+
+/* The merged "Daily Status" header and the 31 day headers size themselves. */
+.print-sheet-frame .print-register-table thead th:nth-child(4) { width: auto !important; }
+
+/* `min-width: 0` is deliberate: the base `th, td` rule sets 45px, and a minimum beats any
+   `width` on a fixed-layout table — which is what held these four at day-column size and
+   pushed the last columns past the edge of the paper. */
+.print-sheet-frame .print-register-table th:nth-last-child(-n + 4),
+.print-sheet-frame .print-register-table td:nth-last-child(-n + 4) {
+  width: 14mm !important;
+  min-width: 0;
+}
+
+.print-sheet-frame .print-register-table th:nth-last-child(-n + 4) {
+  font-size: 6.5pt;
+  line-height: 1.15;
+  white-space: normal !important;
+  word-break: break-word;
+}
+
+/* ---------- PORTRAIT ----------
+   A4 portrait is half the width of A3 landscape, so the same 38 columns need a smaller grid
+   rather than 7px day cells. Two things make that readable instead of merely small:
+     * the four totals columns are given enough width for their headings, and
+     * headings break at the SPACE between words, never mid-word — the previous version
+       turned "Total Present" into "Tota / l Pres / ent" without spaces.
+   The table stays `table-layout: fixed` at exactly the sheet width, so what fits in the
+   preview is what fits on the paper. */
+/* FIT TO WIDTH.
+
+   The register is a 38-column landscape grid. Squeezing it into a 190mm portrait column made
+   the day numbers collide ("11121314…") and cut the worker names off, so it is not squeezed:
+   the LANDSCAPE sheet is laid out unchanged and scaled down to the portrait printing area,
+   the same "fit to page width" a spreadsheet or PDF offers when you tick that box.
+
+   A4 portrait is 210mm wide, so a 420mm sheet is scaled by 210/420 = 0.5. The height follows
+   the width, so the proportions are the printed page's own. */
+/* A NAMED PAGE, not a scaled box.
+
+   Trial and error in the browser settled this: squeezing the grid into 190mm made the day
+   numbers collide, and scaling the sheet with `zoom`/`transform` left the fixed-layout table
+   with no width to share out (31 hairlines). The paged-media answer is a NAMED PAGE: the
+   register declares which page box it belongs to, and that box has the right size and
+   orientation. The browser lays the sheet out at the width it actually has — no scale factor,
+   no percentage against a shrunken box — and `page` is honoured by Chromium and Firefox.
+
+   NO page size is declared here, and no named page is assigned.
+
+   This was the blank second page, reproduced in a real Chrome dialog with the real report:
+   the dialog had "Layout: Portrait" selected while the stylesheet insisted on a named
+   A3-landscape page box. Chrome honoured the stylesheet, then laid the SAME sheet again on
+   the A4 portrait box the dialog asked for — "Total: 2 pages", the second one empty.
+
+   The page size therefore belongs to the user's choice in the print dialog, not to this
+   stylesheet. The sheet is sized by its own width (see "THE SHEET ITSELF") and the table is
+   `table-layout: fixed`, so it fits whichever paper the dialog is set to. */
+
+
+
+.print-sheet-frame .print-register-name {
+  white-space: normal;
+  word-break: break-word;
+}
+
+.print-sheet-frame .print-register-table thead th {
+  background: #e2e8f0;
+  font-weight: 800;
+}
+
+.print-sheet-frame .print-register-table tfoot td {
+  background: #e2e8f0;
+  font-weight: 800;
+}
+
+/* Sunday columns: a light grey weekend tint, black on white, on screen and on paper. */
+.print-sheet-frame .print-register-table th.print-register-sunday,
+.print-sheet-frame .print-register-table td.print-register-sunday {
+  background: #e5e7eb;
+}
+
+.print-sheet-frame .print-register-company { color: #111; font-size: 16pt; }
+.print-sheet-frame .print-register-title { color: #334155; font-size: 10pt; }
+.print-sheet-frame .print-register-period { color: #334155; font-size: 9pt; }
+.print-sheet-frame .print-register-name { color: #111; text-align: left; }
+/* The totals and then the signature block follow the table directly. (These used to be
+   pushed to the foot of the sheet with `margin-top: auto` in a flex column — a box the
+   print engine could not split, which is what produced the blank second page.) */
+.print-sheet-frame .print-register-meta {
+  margin-top: 8mm;
+  color: #111;
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.print-sheet-frame .print-register-footer { margin-top: 8mm; }
+
+
+
+
+
+/* ---------- ON PAPER: ONE PAGE, NO DECLARED BREAK ----------
+
+   The sheet prints as the document it is: heading, day grid, TOTAL row, month totals, notes
+   and signatures. No rule here asks for a new page, and the break that used to sit after the
+   grid is gone with the second table it was introducing. */
+@media print {
+  /* NO FIXED HEIGHT ON PAPER.
+
+     The screen preview gives the sheet `min-height: 297mm` so it looks like a sheet of paper.
+     On A4 PORTRAIT the printing area is only 257mm tall, so that minimum was taller than the
+     paper: the sheet measured 323mm, could not fit, and the browser started a second page for
+     the remainder — blank, because the content had already ended at 205mm.
+
+     Measured in the live report: with the height removed the sheet is 204mm and the same job
+     prints as 1 page at A4 portrait, A3 portrait and A3 landscape alike. The screen keeps its
+     full page look; only the paper drops it. */
+  /* `min-height` — not `height` — is what a page engine measures when it decides whether the
+     block fits, and the screen value here is 297mm. Measured on the live report: the sheet was
+     323mm tall on A4 portrait paper that offers 257mm, which is the blank second page. The
+     declaration below has to beat it, so it names the element and its layout class together. */
+  body .print-register,
+  body .print-register.is-landscape,
+  body .print-register.is-portrait,
+  .print-sheet-frame body .print-register {
+    display: block !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+
+  .print-register-meta { margin-top: 4mm !important; }
+
+  /* ---------- FIT A FULL MONTH TO ONE PAGE ----------
+
+     A whole factory is up to ~51 workers x 31 day columns. Measured on that shape, the sheet
+     came out 316.5mm tall against a 277mm printing area: 39.5mm too much, which is what turned
+     the register into a second page. The rows themselves are only 4.6mm each, so the fix is a
+     tighter row — not a smaller font on a shorter report.
+
+     Font is unchanged (10px) and stays legible; the vertical padding and line height go, which
+     is pure whitespace inside a cell. At ~3.8mm a row, 51 rows plus the heading, the two header
+     rows, the TOTAL row, the month totals and the signatures fit inside 277mm. */
+  .print-register-header { margin-bottom: 3mm !important; }
+  .print-register-company { font-size: 13pt !important; }
+  .print-register-period { margin-top: 1mm !important; }
+
+  /* A ~7pt cell in a ~3.9mm row: small enough for 51 workers on one page, large enough to
+     read on paper. The previous 6.5pt over a `zoom: 0.5` sheet produced 2.8mm rows — legible
+     on the screen only because the screen was magnifying them. */
+  .print-register-table th,
+  .print-register-table td {
+    padding: 0.4mm 0.6mm !important;
+    line-height: 1.05 !important;
+    font-size: 7pt !important;
+  }
+
+  .print-register-table td.print-register-day { font-size: 7pt !important; }
+
+  .print-register-table thead th { font-size: 6.5pt !important; }
+
+  .print-register-meta {
+    padding: 1mm 2mm !important;
+    font-size: 7pt !important;
+    gap: 2px 12px !important;
+  }
+
+  .print-register-footer { margin-top: 4mm !important; }
+  .print-notes-rule { min-height: 10px !important; }
+
+  /* Whole blocks only, so the tail cannot be split into a page of its own. */
+  .print-register-footer { break-inside: avoid; page-break-inside: avoid; }
+  .print-register { break-after: avoid !important; page-break-after: avoid !important; }
+}
+.print-sheet-frame .print-notes-label,
+.print-sheet-frame .print-signature { color: #334155; }
+.print-sheet-frame .print-notes-rule,
+.print-sheet-frame .print-signature-line { border-color: #64748b; }
+
+/* No frozen columns on paper — and none in the preview, so what is seen is what prints. */
+.print-sheet-frame .print-register-table thead th,
+.print-sheet-frame .print-register-table .print-register-sticky {
+  position: static;
+  background: #e2e8f0;
+}
+
+.print-sheet-frame .print-register-table .print-register-sticky-name { left: auto; }
+
+.print-sheet-frame .print-register-table tfoot .print-register-sticky { background: #e2e8f0; }
+
+/* ============================================================
+   EMAIL PREVIEW & DISPATCH MODAL
+
+   Opened by "Send Email" in the Reports header. The layout is a
+   two-column dialog on a wide screen — the email itself on the
+   left, the compiled figures beside it — and a single scrolling
+   column on a narrow one, so the preview is never squeezed into
+   a sliver next to the summary.
+   ============================================================ */
+.email-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: rgba(4, 8, 13, 0.78);
+  backdrop-filter: blur(3px);
+}
+
+.email-modal {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 1180px;
+  max-height: calc(100vh - 48px);
+  min-height: 0;
+  overflow: hidden;
+  background: #0d1218;
+  border: 1px solid #1c2530;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+.email-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  border-bottom: 1px solid #1c2530;
+  background: #11161d;
+}
+
+.email-modal-title { margin: 0; font-size: 17px; font-weight: 800; color: #e6e9ed; }
+.email-modal-subtitle { margin: 4px 0 0; font-size: 12px; color: #8794a1; }
+
+.email-modal-close {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #263140;
+  border-radius: 8px;
+  background: transparent;
+  color: #c7ced6;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.email-modal-close:hover { background: #171f29; }
+.email-modal-close:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+
+.email-modal-meta {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 22px;
+  border-bottom: 1px solid #1c2530;
+}
+
+.email-modal-recipients { flex: 1 1 320px; min-width: 240px; }
+
+.email-modal-recipient-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 4px; }
+
+.email-modal-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.email-modal-note { font-size: 11px; color: #8794a1; align-self: center; }
+
+.email-modal-subject {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 22px;
+  font-size: 12px;
+  color: #cbd5e1;
+  background: #0a0e13;
+  border-bottom: 1px solid #1c2530;
+}
+
+.email-modal-subject-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8794a1;
+}
+
+/* The body takes the space the header, meta and footer leave, and SCROLLS inside that space.
+   Measured on a short window (372px tall) the body was given 54px while its children each
+   wanted 520px — the grid could not shrink below their minimum, so the dialog overflowed and
+   the preview and summary sat behind the footer. `min-height: 0` is what allows a flex child
+   to shrink; without it the content sets the height and the dialog grows past the window. */
+/* `align-items: stretch` (the grid default) is deliberate: the two columns are one height, so
+   the email beside the summary reads as a single sheet rather than two ragged strips. */
+.email-modal-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px 22px;
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.email-modal-preview {
+  display: block;
+  width: 100%;
+  /* Fills the column the grid gives it — measured against the dialog, not the window, so the
+     frame's bottom always sits above the footer instead of being clipped by it. */
+  height: 100%;
+  border: 1px solid #1c2530;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.email-modal-side {
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding: 14px 16px;
+  border: 1px solid #1c2530;
+  border-radius: 10px;
+  background: #0a0e13;
+}
+
+.email-modal-side-title { margin: 0; font-size: 13px; font-weight: 800; color: #e6e9ed; }
+.email-modal-side-note { margin: 3px 0 12px; font-size: 11px; color: #8794a1; }
+
+.email-modal-block { margin-bottom: 16px; }
+
+.email-modal-block-title {
+  margin: 0 0 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.email-modal-list { margin: 0; }
+
+.email-modal-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(38, 49, 64, 0.6);
+  font-size: 12px;
+}
+
+.email-modal-row dt { color: #8794a1; }
+.email-modal-row dd { margin: 0; color: #e6e9ed; font-weight: 700; white-space: nowrap; }
+
+.email-modal-inventory { list-style: none; margin: 8px 0 0; padding: 0; }
+
+.email-modal-inventory li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 11px;
+  color: #cbd5e1;
+  border-bottom: 1px solid rgba(38, 49, 64, 0.5);
+}
+
+.email-modal-inventory-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.email-modal-inventory-qty { color: #e6e9ed; font-weight: 700; }
+.email-modal-inventory-status { font-size: 10px; color: #4ade80; }
+.email-modal-inventory .is-low .email-modal-inventory-status { color: #f87171; font-weight: 700; }
+
+.email-modal-warning,
+.email-modal-success {
+  margin: 0 22px 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.email-modal-warning {
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.1);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+}
+
+.email-modal-success {
+  color: #86efac;
+  background: rgba(74, 222, 128, 0.1);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+}
+
+.email-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 22px;
+  border-top: 1px solid #1c2530;
+  background: #11161d;
+}
+
+.email-modal-send {
+  background: linear-gradient(135deg, #0ea5e9, #38bdf8);
+  color: #04121b;
+  font-weight: 800;
+}
+
+.email-modal-send:disabled { opacity: 0.5; cursor: not-allowed; }
+
+@media (max-width: 900px) {
+  /* One column: the body scrolls, so the frame needs a real height of its own. */
+  .email-modal-body {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .email-modal-preview { height: 520px; }
+  .email-modal-side { height: auto; overflow: visible; }
+}
+
+@media (max-width: 560px) {
+  .email-modal-backdrop { padding: 0; }
+  .email-modal { max-height: 100vh; height: 100vh; border-radius: 0; border: 0; }
+  .email-modal-header, .email-modal-meta, .email-modal-subject, .email-modal-body, .email-modal-footer { padding-left: 14px; padding-right: 14px; }
+  .email-modal-preview { height: 420px; }
+}

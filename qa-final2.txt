@@ -1,0 +1,56 @@
+﻿url        http://localhost:5174/ok.html?f=9
+http       200
+load       2235ms
+title      "Hourly Production — QC Product Check"
+bodyChars  1816
+patchright c:\Users\HR\.vscode\extensions\danielsanmedium.dscodegpt-3.24.81\standalone\
+browser    pinned Chromium  C:\Users\HR\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe
+text       ⏱️ Hourly Production Working Day + New Entry ⬇ Download Report NEW QC PRODUCT CHECK ENTRY ⏱️ Hourly Production One box per hour worked 📅 Daily Production One Full Day Output box 🏭 Total Line Output 
+script     {
+ "mainLabels": [
+  "Total Check Quantity (auto)",
+  "Total Pcs OK / Check Complete (auto)",
+  "Alter Pcs",
+  "Defect / Reject Pcs",
+  "Rework / Re-check"
+ ],
+ "colorBlocks": [
+  "NAVY",
+  "WHITE"
+ ],
+ "colorLabels": [
+  "Total Check Quantity (auto)",
+  "Total Pcs OK / Check Complete (auto)",
+  "Alter Pcs",
+  "Defect / Reject Pcs",
+  "Rework / Re-check",
+  "Total Check Quantity (auto)",
+  "Total Pcs OK / Check Complete (auto)",
+  "Alter Pcs",
+  "Defect / Reject Pcs",
+  "Rework / Re-check"
+ ],
+ "totals": {
+  "totalQty": "25",
+  "okComplete": "25",
+  "navyQty": "20",
+  "whiteQty": "5"
+ },
+ "colorPosition": {
+  "color": {
+   "x": 373,
+   "y": 351
+  },
+  "hours": {
+   "x": 39,
+   "y": 351
+  },
+  "sameRow": true
+ },
+ "oldOkPcsBox": false
+}
+
+console errors/warnings (1):
+  [error] Failed to load resource: the server responded with a status of 404 (Not Found)
+
+requests failed (0):

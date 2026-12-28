@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useRole } from '../context/RoleContext';
-import { getAttendanceFromFirestore, getWorkersFromFirestore } from '../utils/attendance';
+import { subscribeToAttendance, subscribeToWorkers } from '../utils/attendance';
 import { buildMonthlyRegister, downloadMonthlyAttendanceWorkbook } from '../utils/attendanceExport';
 
 function currentMonth() {
@@ -21,19 +21,30 @@ export default function AttendanceExport() {
   const [year, month] = selectedMonth.split('-').map(Number);
   const registerRows = useMemo(() => buildMonthlyRegister(workers, records, year, month - 1), [workers, records, year, month]);
 
+  // Live: an exported register must never be built from a stale read, so both collections
+  // are followed with `onSnapshot` and the listeners are detached on unmount.
   useEffect(() => {
-    async function load() {
-      try {
-        const [workerRows, attendanceRows] = await Promise.all([getWorkersFromFirestore(), getAttendanceFromFirestore()]);
-        setWorkers(workerRows);
-        setRecords(attendanceRows);
-      } catch (loadError) {
-        setError(loadError.message);
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
+    let active = true;
+    const onError = (listenError) => {
+      if (!active) return;
+      setError(listenError?.message || 'Unable to load attendance data.');
+      setLoading(false);
+    };
+    const offWorkers = subscribeToWorkers((rows) => {
+      if (!active) return;
+      setWorkers(Array.isArray(rows) ? rows : []);
+      setLoading(false);
+    }, onError);
+    const offAttendance = subscribeToAttendance((rows) => {
+      if (!active) return;
+      setRecords(Array.isArray(rows) ? rows : []);
+      setLoading(false);
+    }, onError);
+    return () => {
+      active = false;
+      try { offWorkers(); } catch { /* already detached */ }
+      try { offAttendance(); } catch { /* already detached */ }
+    };
   }, []);
 
   function handleDownload() {
@@ -41,11 +52,13 @@ export default function AttendanceExport() {
     setMessage(`Monthly register downloaded for ${selectedMonth}.`);
   }
 
-  if (!isAdmin) return <div className="module"><div className="module-header"><h2>📊 Monthly Attendance Export</h2></div><div className="restricted-card"><p className="hint">Only approved managers can export attendance registers.</p></div></div>;
+  if (!isAdmin) return <div className="module"><div className="restricted-card"><p className="hint">Only approved managers can export attendance registers.</p></div></div>;
 
   return (
     <div className="module attendance-export-page">
-      <div className="module-header"><h2>📊 Monthly Attendance Register</h2><p className="hint">One row per worker with Day 1–31 status and detailed time logs in the second Excel tab.</p></div>
+      {/* No repeated heading: "Smart Attendance" is in the top header, and the tab names this
+          screen. The toolbar is the first thing in the body. */}
+      <p className="hint">One row per worker with Day 1–31 status and detailed time logs in the second Excel tab.</p>
       <div className="attendance-toolbar"><label className="form-field"><span>Month & Year</span><input type="month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} /></label><button className="btn btn-primary" onClick={handleDownload}>⬇ Download Monthly Attendance Sheet (.xlsx)</button><button className="btn btn-outline" onClick={() => navigate('/attendance/daily-attendance')}>← Daily Attendance</button></div>
       {loading && <p className="hint">Loading attendance register...</p>}
       {error && <p className="auth-error">{error}</p>}

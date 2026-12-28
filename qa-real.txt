@@ -1,0 +1,18 @@
+﻿url        http://localhost:5174/
+http       200
+load       6254ms
+title      "ART BOUTIQUE SRL"
+bodyChars  43
+patchright c:\Users\HR\.vscode\extensions\danielsanmedium.dscodegpt-3.24.81\standalone\
+browser    pinned Chromium  C:\Users\HR\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe
+text       AB ART BOUTIQUE SRL Checking your session…
+script     {
+ "url": "http://localhost:5174/login",
+ "title": "ART BOUTIQUE SRL",
+ "text": "AB\nART BOUTIQUE SRL\nSign In\nCreate Account\nManager Access\nEmail address or User ID\nPassword\nForgot Password?\nSign In\nDon’t have an account? Create one",
+ "hasLogin": true
+}
+
+console errors/warnings (0):
+
+requests failed (0):

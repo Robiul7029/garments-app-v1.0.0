@@ -4,10 +4,26 @@ import { useRole } from '../context/RoleContext';
 import { useData } from '../context/DataContext';
 import { useActivity } from '../context/ActivityContext';
 import { useNavigate, Link } from 'react-router-dom';
+import { announcePageTitle } from '../utils/pageTitle';
 import { todayKey } from '../services/notificationService';
+import { useQualityAlerts } from '../hooks/useQualityAlerts';
 import ProfileModal from './ProfileModal';
 
 const COMPANY_NAME = 'ART BOUTIQUE SRL';
+
+/**
+ * Lets a page change the title shown beside the menu toggle (components/Sidebar.jsx).
+ *
+ * Most screens need nothing: the bar derives their name from the route. A screen whose menu
+ * label is not what the page should be called announces its own name here.
+ */
+export function usePageTitle(title) {
+  useEffect(() => {
+    if (!title) return undefined;
+    announcePageTitle(title);
+    return () => announcePageTitle('');
+  }, [title]);
+}
 
 // Hold time that turns a press into a long press, how long UNDO is offered, and how far a
 // finger may drift (px) before the press counts as a scroll instead of a hold.
@@ -60,19 +76,56 @@ function toArray(value) {
   return Array.isArray(value) ? value : EMPTY;
 }
 
+// ---- Cloud status banner -----------------------------------------------------
+//
+// The banner is chosen from phrases the data layer OWNS (see DataContext's
+// `syncErrorFor`), never from a loose word match: "connection|network" matched "this
+// operation needs an index…the server answered" and mislabelled a deployed-index problem
+// as "Offline". Each family of message therefore has its own wording below, and only the
+// first can ever say "Offline".
+const OFFLINE_MARK = 'unreachable right now';
+
+/** True only for a genuine transport failure. */
+function isOffline(message) {
+  const text = String(message || '');
+  return text.includes(OFFLINE_MARK);
+}
+
+function bannerTextFor(message) {
+  const text = String(message || '');
+  // A READ failure says so. The old fallback printed "Could not save" for every unlisted
+  // message, including a listen that failed while the user was not saving anything — which
+  // is exactly what made a broken read look like a rejected edit.
+  const reading = /\bread\b/i.test(text) && !/save/i.test(text);
+  if (isOffline(text)) return '⚠ Offline — showing cached data; changes will sync when the connection returns';
+  if (/index/i.test(text)) return '⚠ Database index missing — some lists cannot load. Ask an administrator.';
+  if (reading && /not allowed/i.test(text)) return '⚠ Not allowed to read some data — ask an administrator for access';
+  if (reading) return '⚠ Some live data could not be loaded — showing what is available. Nothing was changed.';
+  if (/not allowed|administrator for access/i.test(text)) return '⚠ Not allowed to save — ask an administrator for access';
+  return '⚠ Could not save — the server rejected the change';
+}
+
 export default function Header() {
   const auth = useAuth() || {};
   const { user, logout, pendingManagers, approveManager } = auth;
   const role = useRole() || {};
   const { isAdmin } = role;
   const data = useData() || {};
-  const { getData } = data;
+  const { getData, cloudError } = data;
   const activity = useActivity() || NO_ACTIVITY;
   const { notifications, unreadCount, markRead, markAllRead, removeNotification, loadError, ready } = activity;
+  // The quality alerts live in the bell now, not in a tab of the Quality screen.
+  // The hook returns [] for a role that may not see them, so the bell degrades to
+  // the activity notifications it always showed.
+  const qualityAlerts = useQualityAlerts();
   const navigate = useNavigate();
   const [accountOpen, setAccountOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  // Confirmation shown before "Add / Switch Another Account" signs the user out, so the
+  // destructive action is never taken on a single stray click.
+  const [switchAccountOpen, setSwitchAccountOpen] = useState(false);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
   const [pendingMgrs, setPendingMgrs] = useState(EMPTY);
   // Delete + undo. A deleted row is only HIDDEN for 5 s, never spliced out, so UNDO puts it
   // back in exactly the same position.
@@ -103,7 +156,7 @@ export default function Header() {
   const hiddenUnreadToday = allNotifs.filter((row) => row && hiddenIds.has(row.id) && !row.read && row.day === today).length;
   const rawUnread = Number.isFinite(Number(unreadCount)) ? Number(unreadCount) : 0;
   const safeUnread = Math.max(0, rawUnread - hiddenUnreadToday);
-  const notifCount = safeUnread + pendingLeave.length + mgrList.length;
+  const notifCount = safeUnread + pendingLeave.length + mgrList.length + qualityAlerts.length;
   // Shown only while the first snapshot is still on its way, so an empty list is never
   // mistaken for "no activity today".
   const notifLoading = !ready;
@@ -300,6 +353,32 @@ export default function Header() {
     navigate(path);
   }
 
+  // "Add / Switch Another Account" opens a confirmation instead of signing out straight away.
+  function requestSwitchAccount() {
+    setAccountOpen(false);
+    setSwitchAccountOpen(true);
+  }
+
+  // "No" and the backdrop both just dismiss the modal; the current page is untouched.
+  function cancelSwitchAccount() {
+    setSwitchAccountOpen(false);
+  }
+
+  // "Yes" signs out (guarded: a missing logout must not crash the header) and lands on the
+  // login / registration screen where another account can be created or signed in to.
+  async function confirmSwitchAccount() {
+    setSwitchAccountOpen(false);
+    setSwitchingAccount(true);
+    try {
+      if (typeof logout === 'function') await logout('signin');
+    } catch (error) {
+      console.error('[Header] switch account sign-out failed', error?.message || error);
+    } finally {
+      setSwitchingAccount(false);
+      navigate('/login');
+    }
+  }
+
   return (
     <>
       <header className="app-header">
@@ -308,6 +387,23 @@ export default function Header() {
           <div className="brand-logo">AB</div>
           <div className="brand-name">{COMPANY_NAME}</div>
         </Link>
+
+        {/* There is no per-device store any more — Firestore is the only one — so the banner
+            must not claim an entry is "saved on this device only". It says what is actually
+            true, and it is chosen from the KIND of failure, not from words in the message: a
+            missing index or a rejected write must never be labelled "Offline", because that
+            sends the reader to check their Wi-Fi instead of the real cause. The full message
+            is always in the tooltip. */}
+        {cloudError && (
+          <div
+            className={`cloud-sync-warning${isOffline(cloudError) ? '' : ' cloud-sync-warning-server'}`}
+            role="status"
+            aria-live="polite"
+            title={cloudError}
+          >
+            {bannerTextFor(cloudError)}
+          </div>
+        )}
 
         <div className="header-actions">
           <div className="account-menu" ref={notifRef}>
@@ -338,9 +434,27 @@ export default function Header() {
                 </div>
                 {loadError && <p className="notif-dropdown-error">{loadError}</p>}
                 {notifLoading && <p className="hint notif-loading">Loading today's activity…</p>}
-                {!notifLoading && notifList.length === 0 && pendingLeave.length === 0 && mgrList.length === 0 && (
+                {!notifLoading && notifList.length === 0 && pendingLeave.length === 0 && mgrList.length === 0 && qualityAlerts.length === 0 && (
                   <p className="hint">Nothing new right now.</p>
                 )}
+
+                {/* Quality alerts — the rules the Quality Control screen evaluates,
+                    shown here so a supervisor sees them without opening the module. */}
+                {qualityAlerts.map((alert) => (
+                  <button
+                    key={`qa-${alert.fingerprint}`}
+                    type="button"
+                    className={`notif-dropdown-item notif-clickable notif-quality-${alert.severity}`}
+                    onClick={() => { setNotifOpen(false); navigate('/erp/quality'); }}
+                  >
+                    <div className="notif-item-head">
+                      <span className="notif-item-icon">{alert.severity === 'critical' ? '🔴' : '🟠'}</span>
+                      <strong>{alert.title}</strong>
+                    </div>
+                    <p className="notif-item-summary">{alert.message}</p>
+                    {alert.meta?.line && <p className="notif-item-action">Line: {alert.meta.line}</p>}
+                  </button>
+                ))}
 
                 {notifList.map((row) => {
                   const armed = armedId === row.id;
@@ -443,11 +557,15 @@ export default function Header() {
                   <strong>{user?.username || 'User'}</strong>
                   <small>{user?.email}</small>
                 </div>
-                {/* Order: Profile → History → Settings → Switch Account → Log Out */}
+                {/* Order: Profile → History → Settings → Quality Settings → Switch Account → Log Out */}
                 <button className="account-dropdown-item" onClick={() => { setAccountOpen(false); setProfileOpen(true); }}>👤 <span>Profile / Account</span></button>
                 <button className="account-dropdown-item" onClick={() => go('/history')}>📜 <span>History</span></button>
                 <button className="account-dropdown-item" onClick={() => go('/settings')}>⚙️ <span>Settings</span></button>
-                <button className="account-dropdown-item" onClick={() => { setAccountOpen(false); if (typeof logout === 'function') logout('signin'); }}>🔄 <span>Add / Switch Another Account</span></button>
+                {/* The Quality module's thresholds and default AQL plan used to be a
+                    tab of the Quality Control screen. They are SETTINGS, so they live
+                    in the profile menu with the rest. */}
+                <button className="account-dropdown-item" onClick={() => go('/erp/quality?tab=settings')}>🔎 <span>Quality Settings</span></button>
+                <button className="account-dropdown-item" onClick={requestSwitchAccount}>🔄 <span>Add / Switch Another Account</span></button>
                 <button className="account-dropdown-item account-dropdown-logout" onClick={() => { setAccountOpen(false); if (typeof logout === 'function') logout('signin'); }}>🚪 <span>Log Out</span></button>
               </div>
             )}
@@ -466,6 +584,30 @@ export default function Header() {
       {!pendingDelete && actionError && (
         <div className="notif-toast notif-toast-error" role="alert">
           <span className="notif-toast-text">{actionError}</span>
+        </div>
+      )}
+
+      {switchAccountOpen && (
+        <div className="modal-backdrop" onClick={cancelSwitchAccount} role="presentation">
+          <div
+            className="profile-modal confirm-modal"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Switch account confirmation"
+          >
+            <div className="profile-modal-head">
+              <h2>Switch account</h2>
+              <button type="button" className="modal-close" onClick={cancelSwitchAccount} aria-label="Close">✕</button>
+            </div>
+            <p className="confirm-modal-text">Are you sure you want to log out to create or switch account?</p>
+            <div className="settings-actions confirm-modal-actions">
+              <button type="button" className="btn btn-outline" disabled={switchingAccount} onClick={cancelSwitchAccount}>No</button>
+              <button type="button" className="btn btn-primary" disabled={switchingAccount} onClick={confirmSwitchAccount}>
+                {switchingAccount ? 'Signing out…' : 'Yes'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

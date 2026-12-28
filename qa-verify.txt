@@ -1,0 +1,137 @@
+﻿url        http://localhost:5174/qa-hourly-colors.html?v=320
+http       200
+load       2983ms
+title      "QA — QC color field"
+bodyChars  1111
+patchright c:\Users\HR\.vscode\extensions\danielsanmedium.dscodegpt-3.24.81\standalone\
+browser    pinned Chromium  C:\Users\HR\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe
+text       ⏱️ Hourly Production Working Day + New Entry ⬇ Download Report NEW QC PRODUCT CHECK ENTRY ⏱️ Hourly Production One box per hour worked 📅 Daily Production One Full Day Output box 🏭 Total Line Output 
+script     {
+ "before": {
+  "cards": [
+   {
+    "color": "NAVY",
+    "auto": [
+     "20",
+     "20"
+    ],
+    "typed": [
+     "12",
+     "3",
+     "5"
+    ]
+   },
+   {
+    "color": "WHITE",
+    "auto": [
+     "5",
+     "5"
+    ],
+    "typed": [
+     "4",
+     "1",
+     "0"
+    ]
+   }
+  ],
+  "summary": [
+   {
+    "label": "Total Check Quantity (auto)",
+    "value": "25",
+    "readOnly": true,
+    "disabled": true
+   },
+   {
+    "label": "Total Pcs OK / Check Complete (auto)",
+    "value": "25",
+    "readOnly": true,
+    "disabled": true
+   },
+   {
+    "label": "Alter Pcs (auto — from colors)",
+    "value": "16",
+    "readOnly": true,
+    "disabled": true
+   },
+   {
+    "label": "Defect / Reject Pcs (auto — from colors)",
+    "value": "4",
+    "readOnly": true,
+    "disabled": true
+   },
+   {
+    "label": "Rework / Re-check (auto — from colors)",
+    "value": "5",
+    "readOnly": true,
+    "disabled": true
+   }
+  ],
+  "summaryAlterTypable": false
+ },
+ "after": {
+  "cards": [
+   {
+    "color": "NAVY",
+    "auto": [
+     "20",
+     "20"
+    ],
+    "typed": [
+     "12",
+     "3",
+     "5"
+    ]
+   },
+   {
+    "color": "WHITE",
+    "auto": [
+     "5",
+     "5"
+    ],
+    "typed": [
+     "4",
+     "1",
+     "0"
+    ]
+   }
+  ],
+  "summary": [
+   {
+    "label": "Total Check Quantity (auto)",
+    "value": "25",
+    "readOnly": true,
+    "disabled": true
+   },
+   {
+    "label": "Total Pcs OK / Check Complete (auto)",
+    "value": "25",
+    "readOnly": true,
+    "disabled": true
+   },
+   {
+    "label": "Alter Pcs (auto — from colors)",
+    "value": "16",
+    "readOnly": true,
+    "disabled": true
+   },
+   {
+    "label": "Defect / Reject Pcs (auto — from colors)",
+    "value": "4",
+    "readOnly": true,
+    "disabled": true
+   },
+   {
+    "label": "Rework / Re-check (auto — from colors)",
+    "value": "5",
+    "readOnly": true,
+    "disabled": true
+   }
+  ],
+  "summaryAlterTypable": false
+ }
+}
+
+console errors/warnings (1):
+  [error] Failed to load resource: the server responded with a status of 404 (Not Found)
+
+requests failed (0):

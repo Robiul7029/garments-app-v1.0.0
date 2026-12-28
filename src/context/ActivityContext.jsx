@@ -10,12 +10,16 @@ import {
   deleteNotification,
   todayKey,
 } from '../services/notificationService';
-import { menu } from '../config/menuConfig';
+import { menu, modulePath } from '../config/menuConfig';
 
 // One place that records everything a user types in, feeds the bell notifications, and backs
-// the History screen. Firestore is the source of truth; localStorage is only an offline
-// fallback so the bell is never empty just because the network blipped.
-const ACTIVITY_KEY = 'garments_app_activity';
+// the History screen.
+//
+// FIRESTORE ONLY. The list below is filled by a single live `onSnapshot` on the signed-in
+// user's notifications, so an entry recorded on one device appears in the bell of every
+// other session that user has open. There is deliberately no localStorage mirror: it used
+// to be written here (and read at startup), which meant a second browser could open on an
+// OLD copy of the bell and look like a different person's activity.
 const MAX_ENTRIES = 500;
 const MAX_CACHED = 100;
 
@@ -32,7 +36,7 @@ const MODULE_INDEX = (() => {
         icon: item.icon,
         categoryLabel: cat.label,
         categoryKey: cat.key,
-        path: `/${cat.key}/${item.key}`,
+        path: modulePath(cat.key, item.key),
       };
     });
   });
@@ -43,13 +47,7 @@ function describe(key) {
   return MODULE_INDEX[key] || { label: key, icon: '📄', categoryLabel: 'Workspace', categoryKey: '', path: '/' };
 }
 
-function loadActivity() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(ACTIVITY_KEY));
-    if (Array.isArray(stored)) return stored;
-  } catch { /* start clean */ }
-  return [];
-}
+
 
 // Turns a Firestore notification document into the shape the bell / History screens use.
 function toActivityRow(document) {
@@ -79,7 +77,9 @@ export const ActivityContext = createContext(null);
 
 export function ActivityProvider({ children }) {
   const { user } = useAuth();
-  const [entries, setEntries] = useState(loadActivity);
+  // Empty until the user's own snapshot arrives: the empty bell is the honest answer while
+  // `ready` is false, and the header shows a loading line for exactly that window.
+  const [entries, setEntries] = useState([]);
   const [loadError, setLoadError] = useState('');
   // True until the first snapshot (or a failure) for the signed-in user arrives, so the
   // header can show a loading line instead of a misleading "nothing new".
@@ -125,16 +125,8 @@ export function ActivityProvider({ children }) {
     };
   }, [user?.id]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(ACTIVITY_KEY, JSON.stringify(entries.slice(0, MAX_ENTRIES)));
-    } catch {
-      /* storage full or blocked - the log simply stops growing in this session */
-    }
-  }, [entries]);
-
-  // Records one action in Firestore and mirrors it locally. Never throws: a notification
-  // failure must never block the data write that triggered it.
+  // Records one action in Firestore. Never throws: a notification failure must never block
+  // the data write that triggered it.
   const record = useCallback(async (action, { key, entry, actor, actionRequired, recipient, summary } = {}) => {
     const meta = describe(key);
     const row = {
@@ -166,7 +158,11 @@ export function ActivityProvider({ children }) {
       moduleKey: key,
       moduleLabel: meta.label,
       categoryLabel: meta.categoryLabel,
-      targetRoute: path,
+      // The route the bell opens when this notification is clicked. It is the
+      // module's path resolved by `describe(key)` above and already carried on the
+      // row as `path` — there is no local `path` binding here, which is what threw
+      // "ReferenceError: path is not defined" on every recorded action.
+      targetRoute: meta.path,
       entryId: row.entryId,
       actor: row.actor,
       recipient: recipient || user || null,

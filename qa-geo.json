@@ -1,0 +1,107 @@
+{
+  "docHeight": 720,
+  "a4": 1123,
+  "printable": 1017,
+  "boxes": [
+    {
+      "sel": "body",
+      "top": 0,
+      "bottom": 720,
+      "height": 720,
+      "display": "block",
+      "position": "static",
+      "margin": "0px/0px",
+      "padding": "0px/0px"
+    },
+    {
+      "sel": ".app-shell",
+      "top": 0,
+      "bottom": 720,
+      "height": 720,
+      "display": "flex",
+      "position": "static",
+      "margin": "0px/0px",
+      "padding": "0px/0px"
+    },
+    {
+      "sel": ".sidebar",
+      "top": 0,
+      "bottom": 0,
+      "height": 0,
+      "display": "none",
+      "position": "static",
+      "margin": "0px/0px",
+      "padding": "0px/0px"
+    },
+    {
+      "sel": ".app-main",
+      "top": 0,
+      "bottom": 0,
+      "height": 0,
+      "display": "block",
+      "position": "static",
+      "margin": "0px/0px",
+      "padding": "0px/0px"
+    },
+    {
+      "sel": ".module",
+      "top": 0,
+      "bottom": 0,
+      "height": 0,
+      "display": "none",
+      "position": "static",
+      "margin": "0px/0px",
+      "padding": "0px/0px"
+    },
+    {
+      "sel": ".attendance-modal-backdrop",
+      "top": 0,
+      "bottom": 0,
+      "height": 0,
+      "display": "block",
+      "position": "fixed",
+      "margin": "0px/0px",
+      "padding": "0px/0px"
+    },
+    {
+      "sel": ".attendance-modal",
+      "top": 0,
+      "bottom": 0,
+      "height": 0,
+      "display": "none",
+      "position": "static",
+      "margin": "0px/0px",
+      "padding": "0px/0px"
+    },
+    {
+      "sel": ".attendance-print-sheet[data-print-active=\"true\"]",
+      "top": 0,
+      "bottom": 0,
+      "height": 0,
+      "display": "block",
+      "position": "static",
+      "margin": "0px/0px",
+      "padding": "0px/0px"
+    },
+    {
+      "sel": ".attendance-print-block",
+      "top": 0,
+      "bottom": 0,
+      "height": 0,
+      "display": "block",
+      "position": "static",
+      "margin": "0px/0px",
+      "padding": "0px/0px"
+    },
+    {
+      "sel": ".attendance-modal-header",
+      "top": 0,
+      "bottom": 0,
+      "height": 0,
+      "display": "none",
+      "position": "static",
+      "margin": "0px/12px",
+      "padding": "0px/0px"
+    }
+  ]
+}

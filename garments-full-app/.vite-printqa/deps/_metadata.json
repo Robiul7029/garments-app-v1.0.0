@@ -1,0 +1,64 @@
+{
+  "hash": "b50f3d50",
+  "configHash": "13c225ea",
+  "lockfileHash": "0305845f",
+  "browserHash": "05c3e545",
+  "optimized": {
+    "react": {
+      "src": "../../../node_modules/react/index.js",
+      "file": "react.js",
+      "fileHash": "8c3c55be",
+      "needsInterop": true
+    },
+    "react-dom": {
+      "src": "../../../node_modules/react-dom/index.js",
+      "file": "react-dom.js",
+      "fileHash": "09521feb",
+      "needsInterop": true
+    },
+    "react/jsx-dev-runtime": {
+      "src": "../../../node_modules/react/jsx-dev-runtime.js",
+      "file": "react_jsx-dev-runtime.js",
+      "fileHash": "67bacb85",
+      "needsInterop": true
+    },
+    "react/jsx-runtime": {
+      "src": "../../../node_modules/react/jsx-runtime.js",
+      "file": "react_jsx-runtime.js",
+      "fileHash": "b143904c",
+      "needsInterop": true
+    },
+    "firebase/auth": {
+      "src": "../../../node_modules/firebase/auth/dist/esm/index.esm.js",
+      "file": "firebase_auth.js",
+      "fileHash": "660f04a6",
+      "needsInterop": false
+    },
+    "firebase/firestore": {
+      "src": "../../../node_modules/firebase/firestore/dist/esm/index.esm.js",
+      "file": "firebase_firestore.js",
+      "fileHash": "866384c6",
+      "needsInterop": false
+    },
+    "react-dom/client": {
+      "src": "../../../node_modules/react-dom/client.js",
+      "file": "react-dom_client.js",
+      "fileHash": "2e89d410",
+      "needsInterop": true
+    }
+  },
+  "chunks": {
+    "chunk-WFWJB2QB": {
+      "file": "chunk-WFWJB2QB.js"
+    },
+    "chunk-WNMOHOCM": {
+      "file": "chunk-WNMOHOCM.js"
+    },
+    "chunk-RFUSZDIT": {
+      "file": "chunk-RFUSZDIT.js"
+    },
+    "chunk-JVWSFFO4": {
+      "file": "chunk-JVWSFFO4.js"
+    }
+  }
+}

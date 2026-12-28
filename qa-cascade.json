@@ -1,0 +1,25 @@
+{
+  "sheetDisplay": "block",
+  "parentDisplay": "block",
+  "grandDisplay": "flex",
+  "mediaMatchesPrint": true,
+  "bodyClass": "print-single-worker",
+  "matchingRules": [
+    {
+      "selector": ".attendance-print-sheet",
+      "display": "none"
+    },
+    {
+      "selector": ".attendance-print-sheet",
+      "display": "block"
+    },
+    {
+      "selector": "body.print-single-worker .attendance-print-sheet",
+      "display": "none"
+    },
+    {
+      "selector": "body.print-single-worker .attendance-print-sheet:not([data-print-active=true]):not(.attendance-print-bulk)",
+      "display": "block"
+    }
+  ]
+}

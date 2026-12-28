@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Print register harness</title>
+  <link rel="stylesheet" href="/src/index.css" />
+  <link rel="stylesheet" href="/src/pages/erp/reports/ReportHub.css" />
+  <style>.app-content { width: 100%; max-width: 1280px; margin: 0 auto; padding: 22px; }</style>
+</head>
+<body>
+  <div class="app-shell">
+    <div class="app-body">
+      <main class="app-content">
+        <div class="module attendance-report-page">
+          <div class="module-header"><h2>Attendance Report</h2></div>
+          <div class="report-preview">
+            <h3 class="section-sub">Worker Summary Preview</h3>
+            <div class="table-wrap report-sticky-wrap"><table><thead><tr><th>Worker ID</th><th>Name</th><th>Department</th><th>Present</th><th>Late</th><th>Absent</th><th>Leave</th><th>OT</th></tr></thead><tbody data-summary></tbody></table></div>
+          </div>
+          <div class="print-sheet-frame">
+          <section class="print-register is-landscape" id="attendance-register">
+            <header class="print-register-header">
+              <h2 class="print-register-company">ART BOUTIQUE SRL</h2>
+              <p class="print-register-title">Factory Attendance Register</p>
+              <p class="print-register-period">November 2026</p>
+            </header>
+            <div class="print-register-table-wrap">
+              <table class="print-register-table"><thead></thead><tbody data-rows></tbody><tfoot></tfoot></table>
+            </div>
+            <div class="print-register-meta"><span>Total Workers: 51</span><span>Present: 201</span><span>Absent: 0</span><span>Late: 1</span><span>Leave: 0</span><span>Total OT: 16.00 h</span><span>Attendance Rate: 13.2%</span></div>
+            <footer class="print-register-footer">
+              <div class="print-notes"><span class="print-notes-label">Notes / Remarks:</span><span class="print-notes-rule"></span></div>
+              <div class="print-signature"><span class="print-signature-line"></span><span>Prepared By</span></div>
+              <div class="print-signature"><span class="print-signature-line"></span><span>Checked By</span></div>
+              <div class="print-signature"><span class="print-signature-line"></span><span>Approved By</span></div>
+            </footer>
+          </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script>
+    const WORKERS = 51;
+    const DAYS = 30;
+    const NAMES = ['Robiul Islam', 'Md M U Sumon', 'Mojibur Rahman', 'Md Zakirul Islam', 'Md Tumpa', 'Md Najma Aktar', 'Anowar Hossain', 'Murad Hossain', 'Sazzad Islam', 'Nijam'];
+    const DEPTS = ['Sewing', 'Cutting', 'Finishing', 'Washing', 'Delivery', 'Iron'];
+
+    const summary = document.querySelector('[data-summary]');
+    for (let r = 1; r <= WORKERS; r += 1) {
+      const tr = document.createElement('tr');
+      [r, NAMES[r % NAMES.length], DEPTS[r % DEPTS.length], '4', '0', '0', '0', '0.00'].forEach((v) => {
+        const td = document.createElement('td'); td.textContent = v; tr.appendChild(td);
+      });
+      summary.appendChild(tr);
+    }
+
+    const thead = document.querySelector('.print-register-table thead');
+    const head = document.createElement('tr');
+    ['Worker ID', 'Worker Name', 'Department'].forEach((l, i) => {
+      const th = document.createElement('th'); th.rowSpan = 2; th.textContent = l;
+      if (i < 2) th.className = 'print-register-sticky' + (i === 1 ? ' print-register-sticky-name' : '');
+      head.appendChild(th);
+    });
+    const dayHead = document.createElement('th'); dayHead.colSpan = DAYS;
+    dayHead.textContent = 'Daily Status (P = Present, A = Absent, L = Leave)';
+    head.appendChild(dayHead);
+    ['Total Present', 'Total Absent', 'Total Late', 'Total OT Hours'].forEach((l) => {
+      const th = document.createElement('th'); th.rowSpan = 2; th.textContent = l; head.appendChild(th);
+    });
+    thead.appendChild(head);
+    const sub = document.createElement('tr');
+    for (let d = 1; d <= DAYS; d += 1) {
+      const th = document.createElement('th');
+      th.className = 'print-register-sticky-head' + (d % 7 === 0 ? ' print-register-sunday' : '');
+      th.textContent = String(d); sub.appendChild(th);
+    }
+    thead.appendChild(sub);
+
+    const foot = document.querySelector('.print-register-table tfoot');
+    const fr = document.createElement('tr');
+    const tl = document.createElement('td'); tl.colSpan = 3; tl.textContent = 'TOTAL'; fr.appendChild(tl);
+    for (let d = 1; d <= DAYS; d += 1) fr.appendChild(document.createElement('td'));
+    ['201', '0', '1', '16.00'].forEach((v) => { const td = document.createElement('td'); td.textContent = v; fr.appendChild(td); });
+    foot.appendChild(fr);
+
+    const tbody = document.querySelector('[data-rows]');
+    for (let r = 1; r <= WORKERS; r += 1) {
+      const tr = document.createElement('tr');
+      const id = document.createElement('td'); id.className = 'print-register-sticky'; id.textContent = String(r); tr.appendChild(id);
+      const nm = document.createElement('td'); nm.className = 'print-register-name print-register-sticky print-register-sticky-name'; nm.textContent = NAMES[r % NAMES.length]; tr.appendChild(nm);
+      const dep = document.createElement('td'); dep.textContent = DEPTS[r % DEPTS.length]; tr.appendChild(dep);
+      for (let d = 1; d <= DAYS; d += 1) {
+        const td = document.createElement('td');
+        td.className = 'print-register-day' + (d % 7 === 0 ? ' print-register-sunday' : '');
+        td.textContent = d % 7 === 0 ? '' : (r % 4 === 0 ? 'P' : 'P');
+        tr.appendChild(td);
+      }
+      ['4', '0', '0', '0.00'].forEach((v) => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+      tbody.appendChild(tr);
+    }
+  </script>
+</body>
+</html>

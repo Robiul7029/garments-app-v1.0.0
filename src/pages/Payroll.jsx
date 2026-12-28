@@ -3,7 +3,12 @@ import * as XLSX from 'xlsx';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useRole } from '../context/RoleContext';
-import { subscribeToAttendance, subscribeToWorkers } from '../utils/attendance';
+import {
+  attendanceOvertimeHours,
+  attendanceSlotsForRecord,
+  subscribeToAttendance,
+  subscribeToWorkers,
+} from '../utils/attendance';
 import { formatPayrollCurrency, workingDaysInMonth } from '../utils/payroll';
 
 function currentMonth() {
@@ -47,7 +52,12 @@ export default function Payroll() {
       const present = workerRows.filter((record) => ['present', 'late'].includes(String(record.status || '').toLowerCase())).length;
       const absent = workerRows.filter((record) => ['absent', 'unapproved absent'].includes(String(record.status || '').toLowerCase())).length;
       const late = workerRows.filter((record) => String(record.status || '').toLowerCase() === 'late').length;
-      const otHours = workerRows.reduce((total, record) => total + Number(record.overtimeHours || record.ot_hours || record.otHours || 0), 0);
+      const otHours = workerRows.reduce((total, record) => {
+        const hasSavedTime = attendanceSlotsForRecord(record).length > 0
+          || Boolean(record.inTime && record.outTime);
+        const storedOt = Number(record.overtimeHours || record.ot_hours || record.otHours || 0);
+        return total + (hasSavedTime ? attendanceOvertimeHours(record) : storedOt);
+      }, 0);
       const basicSalary = Number(worker.basicSalary || worker.basic_salary || 0);
       const dailyRate = totalWorkingDays ? basicSalary / totalWorkingDays : 0;
       const otAmount = otHours * ((basicSalary / 104) * otMultiplier);
